@@ -4,6 +4,7 @@ using StreamPlatformBackend.Constants;
 using StreamPlatformBackend.Data;
 using StreamPlatformBackend.DTO.StaffDTO;
 using StreamPlatformBackend.Models.Staff;
+using StreamPlatformBackend.Models.Stream;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -91,6 +92,19 @@ namespace StreamPlatformBackend.Services
             if (targetType == ReportTargetTypes.Stream && streamId == null)
                 return (null, "Не указан стрим");
 
+            StreamModel? reportedStream = null;
+            if (streamId != null)
+            {
+                reportedStream = await _context.Streams.AsNoTracking()
+                    .FirstOrDefaultAsync(s => s.Id == streamId.Value);
+                if (reportedStream == null)
+                {
+                    if (targetType == ReportTargetTypes.Stream)
+                        return (null, "Стрим не найден");
+                    streamId = null;
+                }
+            }
+
             if (targetUserId == reporterUserId)
                 return (null, "Нельзя пожаловаться на себя");
 
@@ -170,6 +184,8 @@ namespace StreamPlatformBackend.Services
                     MessageSnapshot = messageSnapshot,
                     StreamerId = streamerId,
                     StreamId = streamId,
+                    StreamTitleAtReport = SnapshotTitle(reportedStream?.StreamName),
+                    ComplaintOffsetSeconds = ComplaintOffset(reportedStream?.StartedAt, now),
                     Reason = reason,
                     Details = details,
                     Status = ReportStatuses.New,
@@ -233,6 +249,7 @@ namespace StreamPlatformBackend.Services
                 .Include(r => r.Reporter)
                 .Include(r => r.TargetUser)
                 .Include(r => r.Streamer)
+                .Include(r => r.Stream)
                 .Include(r => r.Assignee)
                 .Include(r => r.Reporters)
                     .ThenInclude(x => x.Reporter)
@@ -385,6 +402,7 @@ namespace StreamPlatformBackend.Services
                 .Include(r => r.Reporter)
                 .Include(r => r.TargetUser)
                 .Include(r => r.Streamer)
+                .Include(r => r.Stream)
                 .Include(r => r.Assignee)
                 .Include(r => r.Reporters)
                     .ThenInclude(x => x.Reporter)
@@ -434,6 +452,10 @@ namespace StreamPlatformBackend.Services
                 StreamerId = r.StreamerId,
                 StreamerNickname = r.Streamer?.Nickname,
                 StreamId = r.StreamId,
+                StreamTitleAtReport = r.StreamTitleAtReport,
+                ComplaintOffsetSeconds = r.ComplaintOffsetSeconds,
+                StreamStartedAt = r.Stream?.StartedAt,
+                StreamEndedAt = r.Stream?.EndedAt,
                 Reason = r.Reason,
                 Details = r.Details,
                 Status = r.Status,
@@ -445,6 +467,22 @@ namespace StreamPlatformBackend.Services
                 UpdatedAt = r.UpdatedAt,
                 ResolvedAt = r.ResolvedAt
             };
+        }
+
+        private static string? SnapshotTitle(string? name)
+        {
+            if (string.IsNullOrWhiteSpace(name))
+                return null;
+            var trimmed = name.Trim();
+            return trimmed.Length <= 500 ? trimmed : trimmed[..500];
+        }
+
+        private static int? ComplaintOffset(DateTime? startedAt, DateTime reportedAt)
+        {
+            if (startedAt == null)
+                return null;
+            var seconds = (int)Math.Floor((reportedAt - startedAt.Value).TotalSeconds);
+            return seconds < 0 ? 0 : seconds;
         }
     }
 }

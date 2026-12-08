@@ -56,6 +56,19 @@
             LegacySuperAdmin
         };
 
+        /// <summary>
+        /// Text questions. Safety does not work this queue.
+        /// Admin and Owner do, so they can see both desks.
+        /// </summary>
+        public static readonly string[] TicketStaffRoles =
+        {
+            Support,
+            SupportLead,
+            Admin,
+            Owner,
+            LegacySuperAdmin
+        };
+
         /// <summary>Can assign staff roles (Admin+) — see <see cref="CanAssignRole"/> for scope.</summary>
         public static readonly string[] AdminRoles =
         {
@@ -101,12 +114,59 @@
 
         public static bool CanAccessStaffPanel(string? role) => IsStaff(role);
 
-        public static bool CanManageTickets(string? role) => IsStaff(role);
+        public static bool CanManageTickets(string? role)
+        {
+            var normalized = Normalize(role);
+            return normalized is Support or SupportLead or Admin or Owner;
+        }
 
         public static bool CanModeratePlatform(string? role)
         {
             var normalized = Normalize(role);
             return PlatformSafetyRoles.Contains(normalized);
+        }
+
+        /// <summary>
+        /// Full ban and a permanent duration. Line Safety cannot.
+        /// SupportLead is included for a later ticket card; the sanctions route is still Safety+.
+        /// </summary>
+        public static bool CanIssueSevereSanction(string? role)
+        {
+            var normalized = Normalize(role);
+            return normalized is SupportLead or SafetyLead or Admin or Owner;
+        }
+
+        /// <summary>
+        /// Line Safety: warning, chat mute, stream ban, login ban for 15m / 1h / 24h / 7d.
+        /// Leads and above may also issue a full ban or a permanent duration.
+        /// </summary>
+        public static bool TryValidateSanctionScope(string? actorRole, string type, int? durationMinutes, out string? error)
+        {
+            error = null;
+            var normalized = Normalize(actorRole);
+            if (!CanModeratePlatform(normalized) && !CanIssueSevereSanction(normalized))
+            {
+                error = "Недостаточно прав для санкции";
+                return false;
+            }
+
+            var permanent = durationMinutes is null or <= 0;
+            var fullBan = string.Equals(type, "full_ban", StringComparison.Ordinal);
+            if ((fullBan || (type != "warning" && permanent)) && !CanIssueSevereSanction(normalized))
+            {
+                error = "Полный бан и бессрочное наказание может выдать только руководитель";
+                return false;
+            }
+
+            if (!CanIssueSevereSanction(normalized)
+                && type != "warning"
+                && durationMinutes is not (15 or 60 or 1440 or 10080))
+            {
+                error = "Доступны сроки 15 минут, 1 час, 24 часа и 7 дней";
+                return false;
+            }
+
+            return true;
         }
 
         public static bool CanManageStaffRoles(string? role)

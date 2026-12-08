@@ -11,6 +11,10 @@ namespace StreamPlatformBackend.Services
     {
         Task<List<StaffUserSearchDto>> SearchAsync(string query, int take = 20);
         Task<StaffUserDetailDto?> GetByIdAsync(int userId);
+        Task<List<StaffHistorySanctionDto>?> ListSanctionHistoryAsync(int userId, int take, long? beforeId);
+        Task<List<StaffHistoryTicketDto>?> ListTicketHistoryAsync(int userId, int take, long? beforeId);
+        Task<List<StaffHistoryReportDto>?> ListReportHistoryAsync(int userId, int take, long? beforeId);
+        Task<List<StaffHistoryLoginDto>?> ListLoginHistoryAsync(int userId, int take, long? beforeId);
         Task<(StaffUserDetailDto? user, string? error)> SetRoleAsync(int actorUserId, string actorRole, int targetUserId, string newRole);
     }
 
@@ -117,6 +121,102 @@ namespace StreamPlatformBackend.Services
                 ActiveSanctionCount = sanctions.Count,
                 ActiveSanctions = sanctions
             };
+        }
+
+        public Task<List<StaffHistorySanctionDto>?> ListSanctionHistoryAsync(int userId, int take, long? beforeId)
+        {
+            return PageAsync(userId, take, beforeId, (size, cursor) =>
+                _context.PlatformSanctions.AsNoTracking()
+                    .Where(s => s.TargetUserId == userId && (cursor == null || s.Id < cursor))
+                    .OrderByDescending(s => s.Id)
+                    .Take(size)
+                    .Select(s => new StaffHistorySanctionDto
+                    {
+                        Id = s.Id,
+                        Type = s.Type,
+                        Status = s.Status,
+                        Reason = s.Reason,
+                        IssuedByNickname = s.IssuedByUser != null ? s.IssuedByUser.Nickname : null,
+                        CreatedAt = s.CreatedAt,
+                        ExpiresAt = s.ExpiresAt,
+                        RevokedByNickname = s.RevokedByUser != null ? s.RevokedByUser.Nickname : null,
+                        RevokeReason = s.RevokeReason,
+                        RevokedAt = s.RevokedAt
+                    })
+                    .ToListAsync());
+        }
+
+        public Task<List<StaffHistoryTicketDto>?> ListTicketHistoryAsync(int userId, int take, long? beforeId)
+        {
+            return PageAsync(userId, take, beforeId, (size, cursor) =>
+                _context.SupportTickets.AsNoTracking()
+                    .Where(t => t.UserId == userId && (cursor == null || t.Id < cursor))
+                    .OrderByDescending(t => t.Id)
+                    .Take(size)
+                    .Select(t => new StaffHistoryTicketDto
+                    {
+                        Id = t.Id,
+                        Subject = t.Subject,
+                        Status = t.Status,
+                        Category = t.Category,
+                        AssigneeNickname = t.Assignee != null ? t.Assignee.Nickname : null,
+                        FirstMessage = t.Messages
+                            .OrderBy(m => m.CreatedAt)
+                            .Select(m => m.Body)
+                            .FirstOrDefault() ?? string.Empty,
+                        CreatedAt = t.CreatedAt,
+                        UpdatedAt = t.UpdatedAt
+                    })
+                    .ToListAsync());
+        }
+
+        public Task<List<StaffHistoryReportDto>?> ListReportHistoryAsync(int userId, int take, long? beforeId)
+        {
+            return PageAsync(userId, take, beforeId, (size, cursor) =>
+                _context.PlatformReports.AsNoTracking()
+                    .Where(r => r.TargetUserId == userId && (cursor == null || r.Id < cursor))
+                    .OrderByDescending(r => r.Id)
+                    .Take(size)
+                    .Select(r => new StaffHistoryReportDto
+                    {
+                        Id = r.Id,
+                        TargetType = r.TargetType,
+                        Reason = r.Reason,
+                        Status = r.Status,
+                        Details = r.Details,
+                        StreamTitleAtReport = r.StreamTitleAtReport,
+                        ComplaintOffsetSeconds = r.ComplaintOffsetSeconds,
+                        ResolutionNote = r.ResolutionNote,
+                        AssigneeNickname = r.Assignee != null ? r.Assignee.Nickname : null,
+                        CreatedAt = r.CreatedAt
+                    })
+                    .ToListAsync());
+        }
+
+        public Task<List<StaffHistoryLoginDto>?> ListLoginHistoryAsync(int userId, int take, long? beforeId)
+        {
+            return PageAsync(userId, take, beforeId, (size, cursor) =>
+                _context.UserLoginHistories.AsNoTracking()
+                    .Where(h => h.UserId == userId && (cursor == null || h.Id < cursor))
+                    .OrderByDescending(h => h.Id)
+                    .Take(size)
+                    .Select(h => new StaffHistoryLoginDto
+                    {
+                        Id = h.Id,
+                        LoggedInAt = h.LoggedInAt,
+                        IpAddress = h.IpAddress,
+                        DeviceType = h.DeviceType
+                    })
+                    .ToListAsync());
+        }
+
+        private async Task<List<T>?> PageAsync<T>(int userId, int take, long? beforeId, Func<int, long?, Task<List<T>>> load)
+        {
+            var exists = await _context.Users.AsNoTracking().AnyAsync(u => u.Id == userId);
+            if (!exists) return null;
+            var size = Math.Clamp(take, 1, 20);
+            var cursor = beforeId is > 0 ? beforeId : null;
+            return await load(size, cursor);
         }
 
         public async Task<(StaffUserDetailDto? user, string? error)> SetRoleAsync(

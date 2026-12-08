@@ -62,10 +62,11 @@ namespace StreamPlatformBackend.Controllers
         /// </summary>
         [HttpGet("audit")]
         public async Task<IActionResult> GetAudit(
-            [FromQuery] int take = 50,
-            [FromQuery] bool includeAccess = false)
+            [FromQuery] int take = 40,
+            [FromQuery] bool includeAccess = false,
+            [FromQuery] long? beforeId = null)
         {
-            var logs = await _staffAuditService.GetRecentAsync(take, includeAccess);
+            var logs = await _staffAuditService.GetRecentAsync(take, includeAccess, beforeId);
             return Ok(logs.Select(l => new
             {
                 l.Id,
@@ -88,6 +89,24 @@ namespace StreamPlatformBackend.Controllers
         public async Task<IActionResult> GetStats()
         {
             var stats = await _staffStats.GetQueueStatsAsync(TimeSpan.FromHours(24));
+            var role = UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role) ?? UserRole.User);
+            if (!UserRole.CanModeratePlatform(role))
+            {
+                stats.ReportsNew = 0;
+                stats.ReportsInProgress = 0;
+                stats.AppealsOpen = 0;
+                stats.ActiveSanctions = 0;
+                stats.StaleReports = 0;
+            }
+
+            if (!UserRole.CanManageTickets(role))
+            {
+                stats.TicketsOpen = 0;
+                stats.TicketsInProgress = 0;
+                stats.TicketsWaitingUser = 0;
+                stats.StaleTickets = 0;
+            }
+
             return Ok(stats);
         }
 
@@ -123,6 +142,32 @@ namespace StreamPlatformBackend.Controllers
                 user.Email = MaskEmail(user.Email);
 
             return Ok(user);
+        }
+
+        [HttpGet("users/{id:int}/history/sanctions")]
+        public Task<IActionResult> SanctionHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
+            => HistoryPage(id, UserRole.CanModeratePlatform, () => _staffUsers.ListSanctionHistoryAsync(id, take, beforeId));
+
+        [HttpGet("users/{id:int}/history/tickets")]
+        public Task<IActionResult> TicketHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
+            => HistoryPage(id, UserRole.CanManageTickets, () => _staffUsers.ListTicketHistoryAsync(id, take, beforeId));
+
+        [HttpGet("users/{id:int}/history/reports")]
+        public Task<IActionResult> ReportHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
+            => HistoryPage(id, UserRole.CanModeratePlatform, () => _staffUsers.ListReportHistoryAsync(id, take, beforeId));
+
+        [HttpGet("users/{id:int}/history/logins")]
+        public Task<IActionResult> LoginHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
+            => HistoryPage(id, UserRole.CanModeratePlatform, () => _staffUsers.ListLoginHistoryAsync(id, take, beforeId));
+
+        private async Task<IActionResult> HistoryPage<T>(int id, Func<string?, bool> allowed, Func<Task<List<T>?>> load)
+        {
+            var role = UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role) ?? UserRole.User);
+            if (!allowed(role))
+                return Forbid();
+            var page = await load();
+            if (page == null) return NotFound(new { message = "Пользователь не найден" });
+            return Ok(page);
         }
 
         /// <summary>

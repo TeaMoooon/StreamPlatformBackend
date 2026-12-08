@@ -48,5 +48,15 @@ namespace StreamPlatformBackend.DTO.StaffDTO
         public DateTime UpdatedAt { get; set; }
         public DateTime? ResolvedAt { get; set; }
         public List<SupportTicketMessageDto> Messages { get; set; } = new();
+        public List<SupportTicketAttachmentDto> Attachments { get; set; } = new();
+    }
+
+    public class SupportTicketAttachmentDto
+    {
+        public long Id { get; set; }
+        public string FileName { get; set; } = string.Empty;
+        public string ContentType { get; set; } = string.Empty;
+        public long SizeBytes { get; set; }
+        public DateTime CreatedAt { get; set; }
     }
 }

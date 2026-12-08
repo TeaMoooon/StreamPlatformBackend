@@ -92,6 +92,9 @@ namespace StreamPlatformBackend.Services
             if (UserRole.Rank(actorRole) <= UserRole.Rank(target.Role))
                 return (null, "Нельзя применить санкцию к пользователю с равным или более высоким рангом");
 
+            if (!UserRole.TryValidateSanctionScope(actorRole, type, dto.DurationMinutes, out var scopeError))
+                return (null, scopeError);
+
             await ExpireOverdueAsync();
 
             DateTime? expiresAt = null;

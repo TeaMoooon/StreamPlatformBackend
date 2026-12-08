@@ -9,21 +9,24 @@ namespace StreamPlatformBackend.Controllers
 {
     [ApiController]
     [Route("api/staff/tickets")]
-    [Authorize(Policy = "StaffOnly")]
+    [Authorize(Policy = "StaffTickets")]
     public class StaffTicketsController : ControllerBase
     {
         private readonly ISupportTicketService _tickets;
         private readonly ISettingsService _settings;
         private readonly IStaffAuditService _audit;
+        private readonly ITicketAttachmentService _attachments;
 
         public StaffTicketsController(
             ISupportTicketService tickets,
             ISettingsService settings,
-            IStaffAuditService audit)
+            IStaffAuditService audit,
+            ITicketAttachmentService attachments)
         {
             _tickets = tickets;
             _settings = settings;
             _audit = audit;
+            _attachments = attachments;
         }
 
         [HttpGet]
@@ -40,6 +43,16 @@ namespace StreamPlatformBackend.Controllers
             if (error != null)
                 return NotFound(new { message = error });
             return Ok(ticket);
+        }
+
+        [HttpGet("{id:long}/attachments/{attachmentId:long}")]
+        public async Task<IActionResult> Download(long id, long attachmentId)
+        {
+            var (file, error) = await _attachments.OpenForStaffAsync(id, attachmentId);
+            if (file == null) return NotFound(new { message = error ?? "Файл не найден" });
+            var path = _attachments.FullPath(file.StoredPath);
+            if (!System.IO.File.Exists(path)) return NotFound(new { message = "Файл не найден" });
+            return PhysicalFile(path, file.ContentType, file.FileName);
         }
 
         [HttpPost("{id:long}/messages")]

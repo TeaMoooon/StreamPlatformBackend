@@ -20,7 +20,7 @@
 | Роль | Зона |
 |------|------|
 | `Support` / `SupportLead` | тикеты; **без** банов. Lead — слот руководителя отдела (права пока = Support) |
-| `Safety` / `SafetyLead` | platform T&S: репорты, mute/ban, апелляции. Lead — слот руководителя (права пока = Safety) |
+| `Safety` / `SafetyLead` | platform T&S: репорты, mute/ban, апелляции. Полный бан и бессрочный срок — только SafetyLead, SupportLead, Admin, Owner. Line Safety: warning, chat_mute, stream_ban, login_ban на 15м / 1ч / 24ч / 7д. Жалоба на стрим хранит FK на `Streams`, название в момент жалобы и секунды от старта; начало и конец читаются у стрима |
 | `Admin` | staff-операции; назначает User / Support* / Safety* |
 | `Owner` | полный контроль; единственный назначает Admin / Owner |
 
@@ -96,12 +96,12 @@ UI:
 API:
 
 - `GET/POST /api/support/tickets` (+ `POST .../{id}/messages`) — пользователь
-- `GET/PUT /api/staff/tickets` (+ messages, `POST .../{id}/reset-stream-key`) — StaffOnly
+- `GET/PUT /api/staff/tickets` (+ messages, `POST .../{id}/reset-stream-key`) — Support, SupportLead, Admin, Owner
 
 UI:
 
 - Настройки → Поддержка
-- `/staff/tickets` (Support видит только тикеты; T&S — ещё жалобы)
+- `/staff/tickets` — только поддержка, админ и владелец. Safety эту очередь не видит.
 
 Исправление фазы 2: вход в `/staff` по `canAccessStaffPanel`, а не только `canModeratePlatform`.
 
@@ -140,6 +140,13 @@ API:
 UI: Настройки → Апелляции; `/staff/appeals`.
 
 ---
+
+## Позже
+
+Стол модерации этим не блокируется. Дела по-прежнему берёт сотрудник сам.
+
+- [ ] Автораспределение: новая жалоба встаёт на свободного Safety, новый вопрос — на свободного Support.
+- [ ] «Передать коллеге»: сотрудник отдаёт своё дело конкретному коллеге той же очереди. Руководитель видит, кто что держит.
 
 ## Порядок релиза
 

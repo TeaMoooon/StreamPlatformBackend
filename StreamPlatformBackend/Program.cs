@@ -120,6 +120,7 @@ builder.Services.AddScoped<IStaffStatsService, StaffStatsService>();
 builder.Services.AddScoped<IPlatformSanctionService, PlatformSanctionService>();
 builder.Services.AddScoped<IPlatformReportService, PlatformReportService>();
 builder.Services.AddScoped<ISupportTicketService, SupportTicketService>();
+builder.Services.AddScoped<ITicketAttachmentService, TicketAttachmentService>();
 builder.Services.AddScoped<IPlatformAppealService, PlatformAppealService>();
 builder.Services.AddHostedService<CategoryBannerSeedHostedService>();
 builder.Services.AddHostedService<SanctionExpireHostedService>();
@@ -297,6 +298,9 @@ builder.Services.AddAuthorization(options =>
 {
     options.AddPolicy("StaffOnly", policy =>
         policy.RequireRole(UserRole.StaffRoles));
+
+    options.AddPolicy("StaffTickets", policy =>
+        policy.RequireRole(UserRole.TicketStaffRoles));
 
     options.AddPolicy("StaffModerator", policy =>
         policy.RequireRole(UserRole.PlatformModeratorRoles));

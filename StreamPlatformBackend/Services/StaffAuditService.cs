@@ -15,7 +15,7 @@ namespace StreamPlatformBackend.Services
             string? entityId = null,
             string? details = null);
 
-        Task<List<StaffAuditLog>> GetRecentAsync(int take = 50, bool includeAccess = false);
+        Task<List<StaffAuditLog>> GetRecentAsync(int take = 40, bool includeAccess = false, long? beforeId = null);
     }
 
     public class StaffAuditService : IStaffAuditService
@@ -57,9 +57,9 @@ namespace StreamPlatformBackend.Services
                 targetUserId);
         }
 
-        public async Task<List<StaffAuditLog>> GetRecentAsync(int take = 50, bool includeAccess = false)
+        public async Task<List<StaffAuditLog>> GetRecentAsync(int take = 40, bool includeAccess = false, long? beforeId = null)
         {
-            take = Math.Clamp(take, 1, 200);
+            take = Math.Clamp(take, 1, 50);
             var query = _context.StaffAuditLogs
                 .AsNoTracking()
                 .Include(l => l.Actor)
@@ -69,8 +69,11 @@ namespace StreamPlatformBackend.Services
             if (!includeAccess)
                 query = query.Where(l => l.Action != StaffAuditActions.StaffAccess);
 
+            if (beforeId is > 0)
+                query = query.Where(l => l.Id < beforeId.Value);
+
             return await query
-                .OrderByDescending(l => l.CreatedAt)
+                .OrderByDescending(l => l.Id)
                 .Take(take)
                 .ToListAsync();
         }

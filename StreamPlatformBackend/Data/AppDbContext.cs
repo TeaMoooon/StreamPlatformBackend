@@ -31,6 +31,7 @@ namespace StreamPlatformBackend.Data
         public DbSet<PlatformReport> PlatformReports { get; set; }
         public DbSet<PlatformReportReporter> PlatformReportReporters { get; set; }
         public DbSet<SupportTicket> SupportTickets { get; set; }
+        public DbSet<SupportTicketAttachment> SupportTicketAttachments { get; set; }
         public DbSet<SupportTicketMessage> SupportTicketMessages { get; set; }
         public DbSet<PlatformAppeal> PlatformAppeals { get; set; }
         public DbSet<TagModel> Tags { get; set; }
@@ -282,6 +283,18 @@ namespace StreamPlatformBackend.Data
                 .HasOne(r => r.LinkedSanction)
                 .WithMany()
                 .HasForeignKey(r => r.LinkedSanctionId)
+                .OnDelete(DeleteBehavior.SetNull);
+
+            modelBuilder.Entity<SupportTicketAttachment>()
+                .HasOne(a => a.Ticket)
+                .WithMany(t => t.Attachments)
+                .HasForeignKey(a => a.TicketId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<PlatformReport>()
+                .HasOne(r => r.Stream)
+                .WithMany()
+                .HasForeignKey(r => r.StreamId)
                 .OnDelete(DeleteBehavior.SetNull);
 
             modelBuilder.Entity<PlatformReport>()

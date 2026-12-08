@@ -175,7 +175,10 @@ namespace StreamPlatformBackend.Services
                 var normalized = status.Trim().ToLowerInvariant();
                 // Staff "Открытые" = open queue (open + in_progress + waiting_user), like reports.
                 if (normalized == TicketStatuses.Open)
-                    query = query.Where(t => TicketStatuses.IsOpenLike(t.Status));
+                    query = query.Where(t =>
+                        t.Status == TicketStatuses.Open
+                        || t.Status == TicketStatuses.InProgress
+                        || t.Status == TicketStatuses.WaitingUser);
                 else if (TicketStatuses.IsKnown(normalized))
                     query = query.Where(t => t.Status == normalized);
             }
@@ -373,6 +376,7 @@ namespace StreamPlatformBackend.Services
                 .Include(t => t.Assignee)
                 .Include(t => t.Messages)
                     .ThenInclude(m => m.Author)
+                .Include(t => t.Attachments)
                 .FirstOrDefaultAsync(t => t.Id == id);
 
             if (ticket == null) return null;
@@ -401,6 +405,17 @@ namespace StreamPlatformBackend.Services
                         IsStaff = m.IsStaff,
                         Body = m.Body,
                         CreatedAt = m.CreatedAt
+                    })
+                    .ToList(),
+                Attachments = ticket.Attachments
+                    .OrderBy(a => a.CreatedAt)
+                    .Select(a => new SupportTicketAttachmentDto
+                    {
+                        Id = a.Id,
+                        FileName = a.FileName,
+                        ContentType = a.ContentType,
+                        SizeBytes = a.SizeBytes,
+                        CreatedAt = a.CreatedAt
                     })
                     .ToList()
             };

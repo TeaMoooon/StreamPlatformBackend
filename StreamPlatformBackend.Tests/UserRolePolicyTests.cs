@@ -21,6 +21,21 @@ namespace StreamPlatformBackend.Tests
         {
             Assert.Equal(expected, UserRole.IsStaff(role));
             Assert.Equal(expected, UserRole.CanAccessStaffPanel(role));
+        }
+
+        [Theory]
+        [InlineData(UserRole.Support, true)]
+        [InlineData(UserRole.SupportLead, true)]
+        [InlineData(UserRole.Admin, true)]
+        [InlineData(UserRole.Owner, true)]
+        [InlineData(UserRole.LegacySuperAdmin, true)]
+        [InlineData(UserRole.Safety, false)]
+        [InlineData(UserRole.SafetyLead, false)]
+        [InlineData(UserRole.LegacyModerator, false)]
+        [InlineData(UserRole.User, false)]
+        [InlineData(null, false)]
+        public void CanManageTickets_ShouldBeSupportDeskAndAdmins(string? role, bool expected)
+        {
             Assert.Equal(expected, UserRole.CanManageTickets(role));
         }
 
@@ -71,6 +86,39 @@ namespace StreamPlatformBackend.Tests
         public void CanAssignRole_ShouldRespectHierarchy(string actor, string target, bool expected)
         {
             Assert.Equal(expected, UserRole.CanAssignRole(actor, target));
+        }
+
+        [Theory]
+        [InlineData(UserRole.SupportLead, true)]
+        [InlineData(UserRole.SafetyLead, true)]
+        [InlineData(UserRole.Admin, true)]
+        [InlineData(UserRole.Owner, true)]
+        [InlineData(UserRole.LegacySuperAdmin, true)]
+        [InlineData(UserRole.Safety, false)]
+        [InlineData(UserRole.LegacyModerator, false)]
+        [InlineData(UserRole.Support, false)]
+        public void CanIssueSevereSanction_ShouldBeLeadsAndAbove(string role, bool expected)
+        {
+            Assert.Equal(expected, UserRole.CanIssueSevereSanction(role));
+        }
+
+        [Theory]
+        [InlineData(UserRole.Safety, "chat_mute", 60, true)]
+        [InlineData(UserRole.Safety, "warning", null, true)]
+        [InlineData(UserRole.Safety, "full_ban", 60, false)]
+        [InlineData(UserRole.Safety, "login_ban", null, false)]
+        [InlineData(UserRole.Safety, "stream_ban", 30, false)]
+        [InlineData(UserRole.SafetyLead, "full_ban", null, true)]
+        [InlineData(UserRole.Support, "chat_mute", 60, false)]
+        [InlineData(UserRole.SupportLead, "full_ban", null, true)]
+        public void TryValidateSanctionScope_ShouldLimitLineSafety(string role, string type, int? minutes, bool expected)
+        {
+            var ok = UserRole.TryValidateSanctionScope(role, type, minutes, out var error);
+            Assert.Equal(expected, ok);
+            if (expected)
+                Assert.Null(error);
+            else
+                Assert.False(string.IsNullOrWhiteSpace(error));
         }
 
         [Fact]

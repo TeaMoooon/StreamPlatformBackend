@@ -41,6 +41,34 @@ namespace StreamPlatformBackend.Models.Staff
         public DateTime? ResolvedAt { get; set; }
 
         public virtual ICollection<SupportTicketMessage> Messages { get; set; } = new HashSet<SupportTicketMessage>();
+
+        public virtual ICollection<SupportTicketAttachment> Attachments { get; set; } = new HashSet<SupportTicketAttachment>();
+    }
+
+    public class SupportTicketAttachment
+    {
+        [Key]
+        public long Id { get; set; }
+
+        public long TicketId { get; set; }
+
+        [ForeignKey(nameof(TicketId))]
+        public virtual SupportTicket? Ticket { get; set; }
+
+        public int UploadedByUserId { get; set; }
+
+        [Required, MaxLength(200)]
+        public string FileName { get; set; } = string.Empty;
+
+        [Required, MaxLength(300)]
+        public string StoredPath { get; set; } = string.Empty;
+
+        [Required, MaxLength(64)]
+        public string ContentType { get; set; } = string.Empty;
+
+        public long SizeBytes { get; set; }
+
+        public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     }
 
     public class SupportTicketMessage

@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using System.ComponentModel.DataAnnotations.Schema;
 using StreamPlatformBackend.Constants;
+using StreamPlatformBackend.Models.Stream;
 using StreamPlatformBackend.Models.User;
 
 namespace StreamPlatformBackend.Models.Staff
@@ -36,6 +37,16 @@ namespace StreamPlatformBackend.Models.Staff
         public virtual UserModel? Streamer { get; set; }
 
         public int? StreamId { get; set; }
+
+        [ForeignKey(nameof(StreamId))]
+        public virtual StreamModel? Stream { get; set; }
+
+        /// <summary>Title as shown when the case was opened. Later renames stay on the stream row.</summary>
+        [MaxLength(500)]
+        public string? StreamTitleAtReport { get; set; }
+
+        /// <summary>Seconds from <see cref="StreamModel.StartedAt"/> to this case's CreatedAt.</summary>
+        public int? ComplaintOffsetSeconds { get; set; }
 
         [Required, MaxLength(32)]
         public string Reason { get; set; } = ReportReasons.Other;

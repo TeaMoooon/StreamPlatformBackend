@@ -118,6 +118,9 @@ namespace StreamPlatformBackend.Migrations
                     b.Property<int?>("AssigneeUserId")
                         .HasColumnType("integer");
 
+                    b.Property<int?>("ComplaintOffsetSeconds")
+                        .HasColumnType("integer");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone");
 
@@ -159,6 +162,10 @@ namespace StreamPlatformBackend.Migrations
                     b.Property<int?>("StreamId")
                         .HasColumnType("integer");
 
+                    b.Property<string>("StreamTitleAtReport")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
                     b.Property<int?>("StreamerId")
                         .HasColumnType("integer");
 
@@ -178,6 +185,8 @@ namespace StreamPlatformBackend.Migrations
                     b.HasIndex("AssigneeUserId");
 
                     b.HasIndex("LinkedSanctionId");
+
+                    b.HasIndex("StreamId");
 
                     b.HasIndex("StreamerId");
 
@@ -378,6 +387,48 @@ namespace StreamPlatformBackend.Migrations
                     b.HasIndex("UserId", "CreatedAt");
 
                     b.ToTable("SupportTickets");
+                });
+
+            modelBuilder.Entity("StreamPlatformBackend.Models.Staff.SupportTicketAttachment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("StoredPath")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("character varying(300)");
+
+                    b.Property<long>("TicketId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("UploadedByUserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TicketId");
+
+                    b.ToTable("SupportTicketAttachments");
                 });
 
             modelBuilder.Entity("StreamPlatformBackend.Models.Staff.SupportTicketMessage", b =>
@@ -1055,6 +1106,11 @@ namespace StreamPlatformBackend.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("StreamPlatformBackend.Models.Stream.StreamModel", "Stream")
+                        .WithMany()
+                        .HasForeignKey("StreamId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
                     b.HasOne("StreamPlatformBackend.Models.User.UserModel", "Streamer")
                         .WithMany()
                         .HasForeignKey("StreamerId")
@@ -1070,6 +1126,8 @@ namespace StreamPlatformBackend.Migrations
                     b.Navigation("LinkedSanction");
 
                     b.Navigation("Reporter");
+
+                    b.Navigation("Stream");
 
                     b.Navigation("Streamer");
 
@@ -1162,6 +1220,17 @@ namespace StreamPlatformBackend.Migrations
                     b.Navigation("EscalatedReport");
 
                     b.Navigation("User");
+                });
+
+            modelBuilder.Entity("StreamPlatformBackend.Models.Staff.SupportTicketAttachment", b =>
+                {
+                    b.HasOne("StreamPlatformBackend.Models.Staff.SupportTicket", "Ticket")
+                        .WithMany("Attachments")
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Ticket");
                 });
 
             modelBuilder.Entity("StreamPlatformBackend.Models.Staff.SupportTicketMessage", b =>
@@ -1405,6 +1474,8 @@ namespace StreamPlatformBackend.Migrations
 
             modelBuilder.Entity("StreamPlatformBackend.Models.Staff.SupportTicket", b =>
                 {
+                    b.Navigation("Attachments");
+
                     b.Navigation("Messages");
                 });
 

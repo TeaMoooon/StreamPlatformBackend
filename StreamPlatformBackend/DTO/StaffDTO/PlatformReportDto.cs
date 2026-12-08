@@ -54,6 +54,10 @@ namespace StreamPlatformBackend.DTO.StaffDTO
         public int? StreamerId { get; set; }
         public string? StreamerNickname { get; set; }
         public int? StreamId { get; set; }
+        public string? StreamTitleAtReport { get; set; }
+        public int? ComplaintOffsetSeconds { get; set; }
+        public DateTime? StreamStartedAt { get; set; }
+        public DateTime? StreamEndedAt { get; set; }
         public string Reason { get; set; } = string.Empty;
         public string? Details { get; set; }
         public string Status { get; set; } = string.Empty;

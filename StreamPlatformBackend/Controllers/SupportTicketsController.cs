@@ -12,10 +12,12 @@ namespace StreamPlatformBackend.Controllers
     public class SupportTicketsController : ControllerBase
     {
         private readonly ISupportTicketService _tickets;
+        private readonly ITicketAttachmentService _attachments;
 
-        public SupportTicketsController(ISupportTicketService tickets)
+        public SupportTicketsController(ISupportTicketService tickets, ITicketAttachmentService attachments)
         {
             _tickets = tickets;
+            _attachments = attachments;
         }
 
         [HttpGet]
@@ -54,6 +56,29 @@ namespace StreamPlatformBackend.Controllers
                 return BadRequest(new { message = error });
             }
             return Ok(ticket);
+        }
+
+        [HttpPost("{id:long}/attachments")]
+        [RequestSizeLimit(12 * 1024 * 1024)]
+        public async Task<IActionResult> AddAttachments(long id, [FromForm] List<IFormFile> files)
+        {
+            var (saved, error) = await _attachments.AddForAuthorAsync(GetCurrentUserId(), id, files);
+            if (error == "Нет доступа") return Forbid();
+            if (error == "Обращение не найдено") return NotFound(new { message = error });
+            if (error != null) return BadRequest(new { message = error });
+            var (ticket, _) = await _tickets.GetForUserAsync(GetCurrentUserId(), id);
+            return Ok(new { saved, ticket });
+        }
+
+        [HttpGet("{id:long}/attachments/{attachmentId:long}")]
+        public async Task<IActionResult> Download(long id, long attachmentId)
+        {
+            var (file, error) = await _attachments.OpenForAuthorAsync(GetCurrentUserId(), id, attachmentId);
+            if (error == "Нет доступа") return Forbid();
+            if (file == null) return NotFound(new { message = error ?? "Файл не найден" });
+            var path = _attachments.FullPath(file.StoredPath);
+            if (!System.IO.File.Exists(path)) return NotFound(new { message = "Файл не найден" });
+            return PhysicalFile(path, file.ContentType, file.FileName);
         }
 
         private int GetCurrentUserId()
