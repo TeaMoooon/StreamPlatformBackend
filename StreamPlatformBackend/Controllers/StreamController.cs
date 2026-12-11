@@ -64,7 +64,7 @@ public class StreamController : ControllerBase
             var playbackId = string.IsNullOrWhiteSpace(stream.PublicId)
                 ? stream.Id.ToString()
                 : stream.PublicId;
-            var hlsUrl = $"/hls/{playbackId}/master.m3u8";
+            var hlsUrl = $"/hls/{playbackId}/index.m3u8";
             return Ok(new { type = "live", url = hlsUrl });
         }
 

@@ -6,9 +6,11 @@
 |-------------|-----------------|
 | `nginx.conf` | `/etc/nginx/nginx.conf` |
 | `streamplatform-backend.service` | `/etc/systemd/system/streamplatform-backend.service` |
-| `hls_transcoder.sh` | `/usr/local/bin/hls_transcoder.sh` |
-
-Опционально (когда появится SRS): `srs.conf`, `srs-docker-compose.yml`.
+| `mediamtx.yml` | `/etc/mediamtx/mediamtx.yml` |
+| `mediamtx.service` | `/etc/systemd/system/mediamtx.service` |
+| `streamplatform-mediamtx-unpublish` | `/usr/local/bin/streamplatform-mediamtx-unpublish` |
+| `tools/hls-ladder` | `/usr/local/bin/streamplatform-hls-ladder` (копия каждой видеодорожки в плейлист зрителя) |
+| `hls_transcoder.sh` | `/usr/local/bin/hls_transcoder.sh` (не вызывается) |
 
 ## Секреты (appsettings.Local.json)
 
@@ -29,10 +31,11 @@ systemctl restart streamplatform-backend
 
 ## RTMP callback secret
 
-Секрет **не** передаётся в query string (`?secret=`). nginx-rtmp/SRS бьют в
-`http://127.0.0.1:5155/rtmp/on_publish` — локальный HTTP-прокси добавляет
+Секрет **не** передаётся в query string (`?secret=`). MediaMTX бьёт в
+`http://127.0.0.1:5155/mediamtx/auth` — локальный HTTP-прокси добавляет
 `X-Rtmp-Secret` из `/etc/nginx/snippets/rtmp-callback-secret.conf`
-(= `Rtmp:Secret` в Local).
+(= `Rtmp:Secret` в Local). Личность стрима — ключ в пути `live/live_{userId}_{guid}`,
+не user/password. Пустые user/password для RTMP нормальны.
 
 Применить nginx-шаблон:
 
@@ -43,15 +46,24 @@ sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/sync-rtmp-secret-from-loc
 
 Query `?secret=` больше не принимается API — только заголовок `X-Rtmp-Secret` через прокси `:5155`.
 
-На том же `127.0.0.1:5155` есть `location /control` (`rtmp_control`) — бэкенд дергает
-`Rtmp:DropPublisherUrl` при force-terminate / смене ключа, чтобы сбросить живой RTMP publisher.
+Сброс живого publisher при бане или смене ключа — `POST` Control API MediaMTX
+(`Rtmp:MediaMtxApiUrl`, по умолчанию `http://127.0.0.1:9997`): список RTMP-соединений
+и kick того, чей путь `live/{streamKey}`.
+
+Установка бинарника 1.22.1 и юнита (порт 1935 к этому моменту должен быть свободен):
+
+```bash
+sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/install-mediamtx.sh
+sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-rtmp-control.sh
+sudo systemctl enable --now mediamtx
+sudo systemctl restart mediamtx
+```
 
 После обновления шаблона nginx:
 
 ```bash
 sudo cp /var/www/StreamPlatformBackend/deploy/ubuntu/nginx.conf /etc/nginx/nginx.conf
 sudo nginx -t && sudo systemctl reload nginx
-curl -s 'http://127.0.0.1:5155/control/drop/publisher?app=live&name=live_test'   # ожидается 200 и число
 ```
 
 ## Логи nginx

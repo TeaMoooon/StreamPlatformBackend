@@ -9,11 +9,13 @@
 |-----------|-------------------|
 | Backend API | `StreamPlatformBackend/` (.NET 8) |
 | Frontend | `/var/www/SystemStream` (React, отдельный репозиторий) |
-| Ingest (текущий) | nginx-rtmp |
-| Ingest (целевой) | SRS или OvenMediaEngine |
-| Transcode | ffmpeg на dedicated worker |
+| Ingest (текущий в этой ветке) | MediaMTX 1.20+ — RTMP, HLS на диск, без ffmpeg |
+| Ingest (снято) | SRS или OvenMediaEngine больше не цель |
+| Качества для зрителя | `streamplatform-hls-ladder` копирует каждую пришедшую H.264-дорожку в `index.m3u8`. Плеер показывает их в меню. Своего перекодирования нет |
 | БД | PostgreSQL |
 | Realtime | SignalR + Redis |
+
+Плеер в этой ветке берёт `/hls/{PublicId}/index.m3u8`. MediaMTX пишет этот плейлист в `live/{streamKey}/`, симлинк `PublicId` скрывает ключ. Строки ниже про SRS и `master.m3u8` — старый план, не текущий контракт.
 
 ---
 

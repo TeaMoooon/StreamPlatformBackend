@@ -902,6 +902,142 @@ namespace StreamPlatformBackend.Tests
             // Assert (adversarial expectation: invalid format => 400)
             Assert.Equal(StatusCodes.Status400BadRequest, StatusCodeOf(result));
         }
+
+        [Fact]
+        public async Task OnMediaMtxAuth_PublishPath_StartsStream_WhenUserAndPasswordAreEmpty()
+        {
+            const int userId = 7;
+            const string streamKey = "live_7_abc";
+
+            var streamService = new Mock<IStreamService>(MockBehavior.Strict);
+            streamService
+                .Setup(s => s.StartStreamAsync(userId, streamKey, "203.0.113.10"))
+                .ReturnsAsync(new StreamModel
+                {
+                    Id = 1,
+                    UserId = userId,
+                    StreamName = "test",
+                    PublicId = "playback_1"
+                });
+
+            var db = NewDb();
+            db.Users.Add(User(userId, streamKey));
+            await db.SaveChangesAsync();
+
+            var controller = ControllerFor(streamService, db);
+            SetJson(controller, """
+                {"user":"","password":"","action":"publish","path":"live/live_7_abc","ip":"203.0.113.10","protocol":"rtmp"}
+                """);
+
+            var result = await controller.OnMediaMtxAuth();
+
+            Assert.Equal(StatusCodes.Status200OK, StatusCodeOf(result));
+            streamService.Verify(s => s.StartStreamAsync(userId, streamKey, "203.0.113.10"), Times.Once);
+        }
+
+        [Fact]
+        public async Task OnMediaMtxAuth_Read_DoesNotStartStream()
+        {
+            var streamService = new Mock<IStreamService>(MockBehavior.Strict);
+            var db = NewDb();
+            db.Users.Add(User(7, "live_7_abc"));
+            await db.SaveChangesAsync();
+
+            var controller = ControllerFor(streamService, db);
+            SetJson(controller, """{"action":"read","path":"live/live_7_abc"}""");
+
+            var result = await controller.OnMediaMtxAuth();
+
+            Assert.Equal(StatusCodes.Status200OK, StatusCodeOf(result));
+            streamService.Verify(
+                s => s.StartStreamAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>()),
+                Times.Never);
+        }
+
+        [Fact]
+        public async Task OnMediaMtxAuth_ShouldRejectStreamKeyNotBoundToUser()
+        {
+            var streamService = new Mock<IStreamService>(MockBehavior.Strict);
+            var db = NewDb();
+            db.Users.Add(User(1, "live_1_real"));
+            await db.SaveChangesAsync();
+
+            var controller = ControllerFor(streamService, db);
+            SetJson(controller, """{"action":"publish","path":"live/live_1_spoofed","user":"","password":""}""");
+
+            var result = await controller.OnMediaMtxAuth();
+
+            Assert.Equal(StatusCodes.Status401Unauthorized, StatusCodeOf(result));
+            streamService.Verify(
+                s => s.StartStreamAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>()),
+                Times.Never);
+        }
+
+        [Fact]
+        public async Task OnStreamEnd_MediaMtxPath_EndsStream()
+        {
+            const int userId = 7;
+            const string streamKey = "live_7_abc";
+            var streamService = new Mock<IStreamService>(MockBehavior.Strict);
+            streamService
+                .Setup(s => s.EndStreamAsync(userId, streamKey))
+                .ReturnsAsync(true);
+
+            var db = NewDb();
+            var controller = ControllerFor(streamService, db);
+            SetJson(controller, """{"path":"live/live_7_abc"}""");
+
+            var result = await controller.OnStreamEnd();
+
+            Assert.Equal(StatusCodes.Status200OK, StatusCodeOf(result));
+            streamService.Verify(s => s.EndStreamAsync(userId, streamKey), Times.Once);
+        }
+
+        private static AppDbContext NewDb()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseInMemoryDatabase($"db_{Guid.NewGuid():N}")
+                .Options;
+            return new AppDbContext(dbOptions);
+        }
+
+        private static UserModel User(int userId, string streamKey) => new()
+        {
+            Id = userId,
+            Email = "a@example.com",
+            Nickname = "streamer",
+            Role = "User",
+            PasswordHash = "x",
+            StreamKey = streamKey
+        };
+
+        private static StreamCallbackController ControllerFor(Mock<IStreamService> streamService, AppDbContext db)
+        {
+            var configuration = new ConfigurationBuilder()
+                .AddInMemoryCollection(new Dictionary<string, string>
+                {
+                    ["Rtmp:Secret"] = "expectedSecret"
+                })
+                .Build();
+
+            var controller = new StreamCallbackController(
+                streamService.Object,
+                NullLogger<StreamCallbackController>.Instance,
+                db,
+                configuration);
+
+            var httpContext = new DefaultHttpContext();
+            controller.ControllerContext = new ControllerContext { HttpContext = httpContext };
+            SetRtmpSecretHeader(httpContext, "expectedSecret");
+            return controller;
+        }
+
+        private static void SetJson(StreamCallbackController controller, string json)
+        {
+            var httpContext = controller.ControllerContext.HttpContext;
+            httpContext.Request.ContentType = "application/json";
+            httpContext.Request.Body = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        }
     }
 }
 

@@ -328,7 +328,6 @@ namespace StreamPlatformBackend.Services
 
                 if (!string.IsNullOrWhiteSpace(streamKey))
                 {
-                    TryKillHlsTranscoder(streamKey);
                     TryCleanHlsOutput(streamKey);
                     await _rtmpControl.TryDropPublisherAsync(streamKey);
                 }
@@ -355,9 +354,8 @@ namespace StreamPlatformBackend.Services
 
             if (!string.IsNullOrWhiteSpace(streamKey))
             {
-                TryKillHlsTranscoder(streamKey);
                 TryCleanHlsOutput(streamKey, stream.PublicId);
-                // Drop the live RTMP publisher so rotate/ban does not leave a zombie OBS session.
+                // Kick the live RTMP publisher so rotate/ban does not leave a zombie OBS session.
                 await _rtmpControl.TryDropPublisherAsync(streamKey);
             }
 
@@ -399,7 +397,6 @@ namespace StreamPlatformBackend.Services
             {
                 user.IsOnline = false;
                 user.CurrentStream = null;
-                TryKillHlsTranscoder(streamKey);
                 TryCleanHlsOutput(streamKey);
                 await _context.SaveChangesAsync();
                 await InvalidateCatalogAsync(userId, user.Nickname);
@@ -897,9 +894,8 @@ namespace StreamPlatformBackend.Services
             if (string.IsNullOrWhiteSpace(streamKey))
                 return;
 
-            // ffmpeg writes as www-data into 2755 dirs — boxedstream cannot unlink those files.
-            // Reuse the existing passwordless root helper (pkill + rm -rf). Harmless at stream start
-            // because nginx exec_push starts ffmpeg only after on_publish / StartStream returns.
+            // Segments are owned by the MediaMTX user. The passwordless root helper removes the tree.
+            // Safe at stream start: MediaMTX opens the HLS muxer only after publish auth returns.
             if (TryRunProcess(
                     "/usr/bin/sudo",
                     $"-n /usr/local/bin/streamplatform-kill-hls-transcoder {streamKey}",
@@ -992,59 +988,6 @@ namespace StreamPlatformBackend.Services
             return key[..8] + "…";
         }
 
-        /// <summary>
-        /// Stops the ffmpeg HLS transcoder for this publish key so viewers lose the playlist immediately.
-        /// OBS may stay connected to nginx-rtmp until it disconnects; a new publish is blocked by sanction checks.
-        /// ffmpeg runs as www-data, so plain pkill from boxedstream often fails — prefer CAP_KILL on the service
-        /// or sudoers helper /usr/local/bin/streamplatform-kill-hls-transcoder.
-        /// </summary>
-        private void TryKillHlsTranscoder(string streamKey)
-        {
-            if (string.IsNullOrWhiteSpace(streamKey))
-                return;
-
-            // Stream keys are generated as live_{id}_{hex} — reject anything unexpected before shelling out.
-            if (!System.Text.RegularExpressions.Regex.IsMatch(streamKey, @"^[A-Za-z0-9_-]+$"))
-            {
-                _logger.LogWarning("Refusing to kill transcoder for unsafe stream key");
-                return;
-            }
-
-            // 1) Passwordless helper (see scripts/sudoers-streamplatform-kill-hls)
-            if (TryRunProcess(
-                    "/usr/bin/sudo",
-                    $"-n /usr/local/bin/streamplatform-kill-hls-transcoder {streamKey}",
-                    out var sudoExit))
-            {
-                if (sudoExit == 0)
-                {
-                    _logger.LogInformation("HLS transcoder killed via sudo helper for {StreamKey}", streamKey);
-                    return;
-                }
-            }
-
-            // 2) Direct pkill (works when backend has CAP_KILL or runs as same user as ffmpeg)
-            if (TryRunProcess("/usr/bin/pkill", $"-f ffmpeg.*{streamKey}", out var pkillExit))
-            {
-                // 0 = matched, 1 = no process
-                if (pkillExit is 0 or 1)
-                {
-                    _logger.LogInformation(
-                        "HLS transcoder pkill for {StreamKey} finished with exit {ExitCode}",
-                        streamKey, pkillExit);
-                    return;
-                }
-
-                _logger.LogWarning(
-                    "pkill could not stop transcoder for {StreamKey} (exit {ExitCode}). " +
-                    "Grant CAP_KILL to streamplatform-backend or install scripts/sudoers-streamplatform-kill-hls",
-                    streamKey, pkillExit);
-                return;
-            }
-
-            _logger.LogWarning("Failed to invoke pkill for HLS transcoder {StreamKey}", streamKey);
-        }
-
         private static bool TryRunProcess(string fileName, string arguments, out int exitCode)
         {
             exitCode = -1;
@@ -1093,7 +1036,7 @@ namespace StreamPlatformBackend.Services
                 CategoryBannerImageUrl = stream.Category?.BannerImageUrl,
                 StreamLanguage = user.StreamLanguage,
                 PreviewUrl = stream.PreviewUrl,
-                HlsUrl = $"/hls/{GetPlaybackId(stream)}/master.m3u8",
+                HlsUrl = $"/hls/{GetPlaybackId(stream)}/index.m3u8",
                 TotalViews = stream.TotalViews,
                 StartedAt = stream.StartedAt,
                 EndedAt = stream.EndedAt,

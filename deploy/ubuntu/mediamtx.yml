@@ -1,0 +1,46 @@
+###############################################
+# Stream Platform ingest. MediaMTX 1.20 or newer.
+# One RTMP publish (one or more video tracks) stays on this process.
+# streamplatform-hls-ladder copies each video track into the viewer playlist.
+# Nothing is re-encoded.
+
+logLevel: info
+logDestinations: [stdout]
+logStructured: false
+
+readTimeout: 10s
+writeTimeout: 10s
+
+authMethod: http
+authHTTPAddress: http://127.0.0.1:5155/mediamtx/auth
+authHTTPExclude:
+  - action: read
+  - action: playback
+  - action: api
+  - action: metrics
+  - action: pprof
+
+api: true
+apiAddress: 127.0.0.1:9997
+
+rtsp: false
+rtmp: true
+rtmpAddress: :1935
+
+# MediaMTX HLS writes a single video track. The viewer playlist is the ladder instead.
+hls: false
+
+webrtc: false
+srt: false
+playback: false
+
+pathDefaults:
+  record: false
+  overridePublisher: true
+  # Copies every incoming H.264 track into live/{key}/index.m3u8. Stopped when the path drops.
+  runOnReady: /usr/local/bin/streamplatform-hls-ladder
+  runOnReadyRestart: true
+  runOnUnavailable: /usr/local/bin/streamplatform-mediamtx-unpublish
+
+paths:
+  all_others:

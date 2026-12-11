@@ -1,0 +1,14 @@
+#!/bin/bash
+# MediaMTX runOnUnavailable. Tells the API the publish path went offline.
+# The API keeps the 30s reconnect window. Identity stays the stream key in the path.
+set -euo pipefail
+
+path="${MTX_PATH:-}"
+if [[ ! "$path" =~ ^live/[A-Za-z0-9_-]+$ ]]; then
+  exit 0
+fi
+
+curl -fsS -X POST "http://127.0.0.1:5155/mediamtx/unpublish" \
+  -H "Content-Type: application/json" \
+  --data-binary "{\"path\":\"${path}\"}" \
+  >/dev/null
