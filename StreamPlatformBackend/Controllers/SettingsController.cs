@@ -1,6 +1,7 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using StreamPlatformBackend.Constants;
 using StreamPlatformBackend.DTO.StreamDTO;
 using StreamPlatformBackend.DTO.UserDTO;
 using StreamPlatformBackend.Services;
@@ -18,6 +19,7 @@ namespace StreamPlatformBackend.Controllers
         private readonly ISettingsService _settingsService;
         private readonly IUserService _userService;
         private readonly ILoginHistoryService _loginHistory;
+        private readonly IUserSecurityEventService _securityEvents;
         private readonly IRefreshTokenService _refreshTokens;
         private readonly IAuthCookieService _authCookies;
         private readonly IChatNicknameNotifier _chatNicknameNotifier;
@@ -27,6 +29,7 @@ namespace StreamPlatformBackend.Controllers
             ISettingsService settingsService,
             IUserService userService,
             ILoginHistoryService loginHistory,
+            IUserSecurityEventService securityEvents,
             IRefreshTokenService refreshTokens,
             IAuthCookieService authCookies,
             IChatNicknameNotifier chatNicknameNotifier,
@@ -35,6 +38,7 @@ namespace StreamPlatformBackend.Controllers
             _settingsService = settingsService;
             _userService = userService;
             _loginHistory = loginHistory;
+            _securityEvents = securityEvents;
             _refreshTokens = refreshTokens;
             _authCookies = authCookies;
             _chatNicknameNotifier = chatNicknameNotifier;
@@ -95,6 +99,20 @@ namespace StreamPlatformBackend.Controllers
                 _logger.LogInformation("Профиль пользователя {UserId} успешно обновлён", userId);
 
                 var passwordChanged = !string.IsNullOrWhiteSpace(dto.NewPassword);
+                if (passwordChanged)
+                {
+                    var client = SessionClientInfo.FromRequest(Request);
+                    var keptSession = !string.IsNullOrWhiteSpace(_authCookies.ReadRefreshToken(Request));
+                    await _securityEvents.RecordAsync(
+                        userId,
+                        UserSecurityActions.PasswordChanged,
+                        client.IpAddress,
+                        client.DeviceLabel,
+                        keptSession
+                            ? UserSecurityDetails.OtherSessionsRevoked
+                            : UserSecurityDetails.AllSessionsRevoked);
+                }
+
                 return Ok(new
                 {
                     message = passwordChanged
@@ -203,6 +221,12 @@ namespace StreamPlatformBackend.Controllers
             try
             {
                 await _refreshTokens.RevokeAllExceptAsync(userId, currentRefresh);
+                var client = SessionClientInfo.FromRequest(Request);
+                await _securityEvents.RecordAsync(
+                    userId,
+                    UserSecurityActions.SessionsRevoked,
+                    client.IpAddress,
+                    client.DeviceLabel);
                 return Ok(new { message = "Остальные сеансы завершены" });
             }
             catch (ArgumentException ex)
@@ -242,6 +266,13 @@ namespace StreamPlatformBackend.Controllers
             try
             {
                 var newKey = await _settingsService.RegenerateStreamKeyAsync(userId);
+
+                var client = SessionClientInfo.FromRequest(Request);
+                await _securityEvents.RecordAsync(
+                    userId,
+                    UserSecurityActions.StreamKeyRotated,
+                    client.IpAddress,
+                    client.DeviceLabel);
 
                 _logger.LogInformation("StreamKey пользователя {UserId} успешно сгенерирован", userId);
 

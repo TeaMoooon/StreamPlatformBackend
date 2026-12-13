@@ -14,6 +14,14 @@ using System.Text.Json;
 
 namespace StreamPlatformBackend.Services
 {
+    public sealed class LoginResult
+    {
+        public UserModel? User { get; init; }
+
+        /// <summary>Аккаунт найден, пароль не совпал. Неизвестный логин это поле не заполняет.</summary>
+        public int? FailedUserId { get; init; }
+    }
+
     public interface IUserService
     {
         Task<UserModel> CreateUserAsync(UserCreateDto userCreateDto);
@@ -28,7 +36,7 @@ namespace StreamPlatformBackend.Services
         Task<bool> UnsubscribeFromUserAsync(int subscriberId, int targetUserId);
         Task<bool> IsSubscribedAsync(int subscriberId, int targetUserId);
         Task UpdateUserOnlineStatusAsync(int userId, bool isOnline);
-        Task<UserModel?> LoginAsync(string loginOrEmail, string password);
+        Task<LoginResult> LoginAsync(string loginOrEmail, string password);
 
         Task<UserModel> GetUserByNameAsync(string name);
         Task<UserModel> GetUserByIdAsync(int id);
@@ -38,7 +46,7 @@ namespace StreamPlatformBackend.Services
         Task<bool> NicknameExistsAsync(string nickname);
         Task<bool> EmailExistsAsync(string email);
 
-        Task<List<UserModel>> GetSubscribersAsync(int streamerId);
+        Task<List<PublicSubscriberDto>> GetSubscribersAsync(int streamerId);
 
         Task<List<int>> GetSubscribedStreamerIdsAsync(int userId);
 
@@ -119,11 +127,11 @@ namespace StreamPlatformBackend.Services
             }
         }
 
-        public async Task<UserModel?> LoginAsync(string loginOrEmail, string password)
+        public async Task<LoginResult> LoginAsync(string loginOrEmail, string password)
         {
             loginOrEmail = (loginOrEmail ?? string.Empty).Trim();
             if (string.IsNullOrEmpty(loginOrEmail))
-                return null;
+                return new LoginResult();
 
             UserModel? user;
 
@@ -142,13 +150,13 @@ namespace StreamPlatformBackend.Services
             }
 
             if (user == null)
-                return null;
+                return new LoginResult();
 
             // Проверка пароля через BCrypt
             if (!_passwordHasher.VerifyPassword(password, user.PasswordHash))
-                return null;
+                return new LoginResult { FailedUserId = user.Id };
 
-            return user;
+            return new LoginResult { User = user };
         }
 
         public async Task<bool> ValidateUserCredentialsAsync(string email, string password)
@@ -411,13 +419,29 @@ namespace StreamPlatformBackend.Services
                 s.SubscriberId == subscriberId && s.TargetUserId == targetUserId && s.IsActive);
         }
 
-        public async Task<List<UserModel>> GetSubscribersAsync(int streamerId)
+        public async Task<List<PublicSubscriberDto>> GetSubscribersAsync(int streamerId)
         {
             return await _context.Subscriptions
-                .Where(s => s.TargetUserId == streamerId && s.IsActive)
-                .Include(s => s.Subscriber)
-                .Select(s => s.Subscriber)
                 .AsNoTracking()
+                .Where(s => s.TargetUserId == streamerId && s.IsActive)
+                .OrderBy(s => s.Subscriber.Nickname)
+                .Select(s => new PublicSubscriberDto
+                {
+                    Nickname = s.Subscriber.Nickname,
+                    ProfileImage = s.Subscriber.ProfileImage,
+                    IsOnline = s.Subscriber.CurrentStream != null
+                        && s.Subscriber.CurrentStream.StartedAt != null
+                        && s.Subscriber.CurrentStream.EndedAt == null,
+                    StreamersLeague = s.Subscriber.StreamersLeague,
+                    PreviewUrl = s.Subscriber.CurrentStream != null
+                        ? s.Subscriber.CurrentStream.PreviewUrl
+                        : null,
+                    StreamName = s.Subscriber.CurrentStream != null
+                        && s.Subscriber.CurrentStream.StartedAt != null
+                        && s.Subscriber.CurrentStream.EndedAt == null
+                            ? s.Subscriber.CurrentStream.StreamName
+                            : null
+                })
                 .ToListAsync();
         }
 

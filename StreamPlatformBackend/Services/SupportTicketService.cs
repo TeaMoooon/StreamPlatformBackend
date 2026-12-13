@@ -217,6 +217,7 @@ namespace StreamPlatformBackend.Services
             var ticket = await _context.SupportTickets.FirstOrDefaultAsync(t => t.Id == ticketId);
             if (ticket == null) return (null, "Тикет не найден");
 
+            var previousStatus = ticket.Status;
             var staffMessage = new SupportTicketMessage
             {
                 AuthorUserId = staffUserId,
@@ -237,6 +238,16 @@ namespace StreamPlatformBackend.Services
                 targetUserId: ticket.UserId,
                 entityType: "SupportTicket",
                 entityId: ticket.Id.ToString());
+            if (!string.Equals(previousStatus, ticket.Status, StringComparison.Ordinal))
+            {
+                await _audit.WriteAsync(
+                    staffUserId,
+                    StaffAuditActions.TicketStatusChanged,
+                    targetUserId: ticket.UserId,
+                    entityType: "SupportTicket",
+                    entityId: ticket.Id.ToString(),
+                    details: StatusChangeDetail(previousStatus, ticket.Status));
+            }
 
             var preview = body.Length > 160 ? body[..157] + "..." : body;
             await NotifyTicketOwnerAsync(
@@ -259,7 +270,11 @@ namespace StreamPlatformBackend.Services
                 .FirstOrDefaultAsync(t => t.Id == ticketId);
             if (ticket == null) return (null, "Тикет не найден");
 
-            if (dto.AssignToMe)
+            var previousAssignee = ticket.AssigneeUserId;
+            var previousStatus = ticket.Status;
+            var hadReport = ticket.EscalatedReportId != null;
+
+            if (dto.AssignToMe && ticket.AssigneeUserId != staffUserId)
                 ticket.AssigneeUserId = staffUserId;
 
             var notifyTerminalStatus = false;
@@ -291,6 +306,39 @@ namespace StreamPlatformBackend.Services
             ticket.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 
+            if (dto.AssignToMe && previousAssignee != ticket.AssigneeUserId)
+            {
+                await _audit.WriteAsync(
+                    staffUserId,
+                    StaffAuditActions.TicketAssigned,
+                    targetUserId: ticket.UserId,
+                    entityType: "SupportTicket",
+                    entityId: ticket.Id.ToString(),
+                    details: previousAssignee is > 0 ? $"Был исполнитель #{previousAssignee}" : null);
+            }
+
+            if (!string.Equals(previousStatus, ticket.Status, StringComparison.Ordinal))
+            {
+                await _audit.WriteAsync(
+                    staffUserId,
+                    StaffAuditActions.TicketStatusChanged,
+                    targetUserId: ticket.UserId,
+                    entityType: "SupportTicket",
+                    entityId: ticket.Id.ToString(),
+                    details: StatusChangeDetail(previousStatus, ticket.Status));
+            }
+
+            if (dto.EscalateToReport && !hadReport && ticket.EscalatedReportId != null)
+            {
+                await _audit.WriteAsync(
+                    staffUserId,
+                    StaffAuditActions.TicketEscalated,
+                    targetUserId: ticket.UserId,
+                    entityType: "SupportTicket",
+                    entityId: ticket.Id.ToString(),
+                    details: $"Жалоба #{ticket.EscalatedReportId}");
+            }
+
             if (notifyTerminalStatus)
             {
                 await NotifyTicketOwnerAsync(
@@ -304,6 +352,19 @@ namespace StreamPlatformBackend.Services
 
             return (await MapAsync(ticketId), null);
         }
+
+        private static string StatusChangeDetail(string previous, string next) =>
+            $"{StatusLabel(previous)} → {StatusLabel(next)}";
+
+        private static string StatusLabel(string status) => status switch
+        {
+            TicketStatuses.Open => "открыт",
+            TicketStatuses.InProgress => "в работе",
+            TicketStatuses.WaitingUser => "ждём ответ",
+            TicketStatuses.Resolved => "решён",
+            TicketStatuses.Closed => "закрыт",
+            _ => status
+        };
 
         private async Task NotifyTicketOwnerAsync(
             int userId,

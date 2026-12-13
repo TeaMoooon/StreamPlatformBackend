@@ -120,13 +120,10 @@ namespace StreamPlatformBackend.Controllers
                 return BadRequest(new { message = "Введите минимум 2 символа для поиска" });
 
             var viewerRole = UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role) ?? UserRole.User);
-            var users = await _staffUsers.SearchAsync(q, take);
             if (!UserRole.CanModeratePlatform(viewerRole))
-            {
-                foreach (var u in users)
-                    u.Email = MaskEmail(u.Email);
-            }
+                return Forbid();
 
+            var users = await _staffUsers.SearchAsync(q, take);
             return Ok(users);
         }
 
@@ -137,9 +134,12 @@ namespace StreamPlatformBackend.Controllers
             var user = await _staffUsers.GetByIdAsync(id);
             if (user == null) return NotFound(new { message = "Пользователь не найден" });
 
-            // Support sees masked email; Safety+ gets full address for investigations.
+            // Support sees the short ticket card: masked email and a count, not sanction reasons.
             if (!UserRole.CanModeratePlatform(viewerRole))
+            {
                 user.Email = MaskEmail(user.Email);
+                user.ActiveSanctions.Clear();
+            }
 
             return Ok(user);
         }
@@ -159,6 +159,21 @@ namespace StreamPlatformBackend.Controllers
         [HttpGet("users/{id:int}/history/logins")]
         public Task<IActionResult> LoginHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
             => HistoryPage(id, UserRole.CanModeratePlatform, () => _staffUsers.ListLoginHistoryAsync(id, take, beforeId));
+
+        [HttpGet("users/{id:int}/history/security")]
+        public Task<IActionResult> SecurityHistory(
+            int id,
+            [FromQuery] int take = 10,
+            [FromQuery] long? beforeId = null,
+            [FromQuery] string? action = null)
+        {
+            if (!UserSecurityActions.TryNormalize(action, out var normalized))
+                return Task.FromResult<IActionResult>(BadRequest(new { message = "Неизвестный тип события" }));
+            return HistoryPage(
+                id,
+                UserRole.CanModeratePlatform,
+                () => _staffUsers.ListSecurityHistoryAsync(id, take, beforeId, normalized));
+        }
 
         private async Task<IActionResult> HistoryPage<T>(int id, Func<string?, bool> allowed, Func<Task<List<T>?>> load)
         {

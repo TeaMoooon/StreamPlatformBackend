@@ -44,10 +44,11 @@ namespace StreamPlatformBackend.Tests
                 Mock.Of<INotificationSender>(),
                 NullLogger<UserService>.Instance);
 
-            var user = await service.LoginAsync("  streamer@example.com  ", "correct-password");
+            var login = await service.LoginAsync("  streamer@example.com  ", "correct-password");
 
-            Assert.NotNull(user);
-            Assert.Equal(1, user!.Id);
+            Assert.NotNull(login.User);
+            Assert.Equal(1, login.User!.Id);
+            Assert.Null(login.FailedUserId);
         }
 
         [Fact]
@@ -81,10 +82,70 @@ namespace StreamPlatformBackend.Tests
                 Mock.Of<INotificationSender>(),
                 NullLogger<UserService>.Instance);
 
-            var user = await service.LoginAsync("  streamfan  ", "correct-password");
+            var login = await service.LoginAsync("  streamfan  ", "correct-password");
 
-            Assert.NotNull(user);
-            Assert.Equal(7, user!.Id);
+            Assert.NotNull(login.User);
+            Assert.Equal(7, login.User!.Id);
+            Assert.Null(login.FailedUserId);
+        }
+
+        [Fact]
+        public async Task LoginAsync_WrongPassword_ReturnsUserIdWithoutThePassword()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseInMemoryDatabase($"db_{Guid.NewGuid():N}")
+                .Options;
+
+            await using var db = new AppDbContext(dbOptions);
+            db.Users.Add(new UserModel
+            {
+                Id = 4,
+                Email = "known@example.com",
+                Nickname = "known",
+                Role = UserRole.User,
+                PasswordHash = "stored-hash"
+            });
+            await db.SaveChangesAsync();
+
+            var passwordHasher = new Mock<IPasswordHasherService>(MockBehavior.Strict);
+            passwordHasher
+                .Setup(p => p.VerifyPassword("wrong-password", "stored-hash"))
+                .Returns(false);
+
+            var service = new UserService(
+                db,
+                new ConfigurationBuilder().Build(),
+                passwordHasher.Object,
+                Mock.Of<INotificationRepository>(),
+                Mock.Of<INotificationSender>(),
+                NullLogger<UserService>.Instance);
+
+            var login = await service.LoginAsync("known@example.com", "wrong-password");
+
+            Assert.Null(login.User);
+            Assert.Equal(4, login.FailedUserId);
+        }
+
+        [Fact]
+        public async Task LoginAsync_UnknownAccount_HasNoUserId()
+        {
+            var dbOptions = new DbContextOptionsBuilder<AppDbContext>()
+                .UseInMemoryDatabase($"db_{Guid.NewGuid():N}")
+                .Options;
+
+            await using var db = new AppDbContext(dbOptions);
+            var service = new UserService(
+                db,
+                new ConfigurationBuilder().Build(),
+                Mock.Of<IPasswordHasherService>(),
+                Mock.Of<INotificationRepository>(),
+                Mock.Of<INotificationSender>(),
+                NullLogger<UserService>.Instance);
+
+            var login = await service.LoginAsync("missing@example.com", "any-password");
+
+            Assert.Null(login.User);
+            Assert.Null(login.FailedUserId);
         }
 
         [Fact]

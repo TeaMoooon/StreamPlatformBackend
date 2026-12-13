@@ -15,6 +15,7 @@ namespace StreamPlatformBackend.Services
         Task<List<StaffHistoryTicketDto>?> ListTicketHistoryAsync(int userId, int take, long? beforeId);
         Task<List<StaffHistoryReportDto>?> ListReportHistoryAsync(int userId, int take, long? beforeId);
         Task<List<StaffHistoryLoginDto>?> ListLoginHistoryAsync(int userId, int take, long? beforeId);
+        Task<List<StaffHistorySecurityDto>?> ListSecurityHistoryAsync(int userId, int take, long? beforeId, string? action = null);
         Task<(StaffUserDetailDto? user, string? error)> SetRoleAsync(int actorUserId, string actorRole, int targetUserId, string newRole);
     }
 
@@ -206,6 +207,27 @@ namespace StreamPlatformBackend.Services
                         LoggedInAt = h.LoggedInAt,
                         IpAddress = h.IpAddress,
                         DeviceType = h.DeviceType
+                    })
+                    .ToListAsync());
+        }
+
+        public Task<List<StaffHistorySecurityDto>?> ListSecurityHistoryAsync(int userId, int take, long? beforeId, string? action = null)
+        {
+            return PageAsync(userId, take, beforeId, (size, cursor) =>
+                _context.UserSecurityEvents.AsNoTracking()
+                    .Where(e => e.UserId == userId
+                        && (cursor == null || e.Id < cursor)
+                        && (action == null || e.Action == action))
+                    .OrderByDescending(e => e.Id)
+                    .Take(size)
+                    .Select(e => new StaffHistorySecurityDto
+                    {
+                        Id = e.Id,
+                        Action = e.Action,
+                        IpAddress = e.IpAddress,
+                        DeviceLabel = e.DeviceLabel,
+                        Details = e.Details,
+                        CreatedAt = e.CreatedAt
                     })
                     .ToListAsync());
         }

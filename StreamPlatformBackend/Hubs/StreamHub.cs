@@ -140,7 +140,7 @@ namespace StreamPlatformBackend.Hubs
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Error in JoinStream for streamer {StreamerUsername}", streamerUsername);
-                await Clients.Caller.SendAsync("Error", "Failed to join stream: " + ex.Message);
+                await Clients.Caller.SendAsync("Error", "JoinStreamFailed");
             }
         }
 

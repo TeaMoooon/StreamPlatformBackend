@@ -24,8 +24,7 @@
         public bool HasRecord { get; set; }
 
         /// <summary>
-        /// Относительный путь к записи (если есть).
-        /// Пример: media/users/5/streams/12/record.mp4
+        /// Публичная история не отдаёт путь к файлу. Наличие записи смотри в <see cref="HasRecord"/>.
         /// </summary>
         public string? RecordPath { get; set; }
 

@@ -52,6 +52,13 @@ namespace StreamPlatformBackend.Controllers
             if (file == null) return NotFound(new { message = error ?? "Файл не найден" });
             var path = _attachments.FullPath(file.StoredPath);
             if (!System.IO.File.Exists(path)) return NotFound(new { message = "Файл не найден" });
+            await _audit.WriteAsync(
+                GetCurrentUserId(),
+                StaffAuditActions.TicketFileOpened,
+                targetUserId: file.Ticket?.UserId,
+                entityType: "SupportTicket",
+                entityId: id.ToString(),
+                details: $"Файл #{file.Id}");
             return PhysicalFile(path, file.ContentType, file.FileName);
         }
 

@@ -90,6 +90,7 @@ builder.Services.AddScoped<IPasswordHasherService, PasswordHasherService>();
 builder.Services.AddScoped<IJwtService, JwtService>();
 builder.Services.AddScoped<IRefreshTokenService, RefreshTokenService>();
 builder.Services.AddScoped<ILoginHistoryService, LoginHistoryService>();
+builder.Services.AddScoped<IUserSecurityEventService, UserSecurityEventService>();
 builder.Services.AddScoped<IAuthCookieService, AuthCookieService>();
 builder.Services.AddScoped<INotificationRepository, NotificationRepository>();
 builder.Services.AddScoped<INotificationSender, NotificationSender>();
@@ -345,10 +346,10 @@ builder.Logging.SetMinimumLevel(LogLevel.Debug);
 
 var app = builder.Build();
 
-// ⭐ Swagger и DevExceptionPage только на Development ⭐
+// Swagger только на Development. Страница ошибки разработчика не включается:
+// необработанный сбой отвечает короткой фразой, стек остаётся в логе.
 if (app.Environment.IsDevelopment())
 {
-    app.UseDeveloperExceptionPage();
     app.UseSwagger();
     app.UseSwaggerUI(options =>
     {
@@ -382,6 +383,23 @@ using (var scope = app.Services.CreateScope())
         logger.LogError(ex, "Ошибка при миграции базы данных");
     }
 }
+
+app.UseExceptionHandler(handler =>
+{
+    handler.Run(async context =>
+    {
+        var failure = context.Features.Get<Microsoft.AspNetCore.Diagnostics.IExceptionHandlerFeature>();
+        if (failure?.Error != null)
+        {
+            var log = context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("UnhandledException");
+            log.LogError(failure.Error, "Unhandled exception {Method} {Path}", context.Request.Method, context.Request.Path.Value);
+        }
+
+        context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+        context.Response.ContentType = "application/json";
+        await context.Response.WriteAsJsonAsync(new { message = "Внутренняя ошибка сервера" });
+    });
+});
 
 app.UseForwardedHeaders();
 app.UseRouting();

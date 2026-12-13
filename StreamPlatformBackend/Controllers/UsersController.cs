@@ -5,6 +5,7 @@ using StreamPlatformBackend.Constants;
 using StreamPlatformBackend.DTO;
 using StreamPlatformBackend.DTO.StreamDTO;
 using StreamPlatformBackend.DTO.UserDTO;
+using StreamPlatformBackend.Models.Stream;
 using StreamPlatformBackend.Models.User;
 using StreamPlatformBackend.Services;
 using System.Security.Claims;
@@ -19,6 +20,7 @@ namespace StreamPlatformBackend.Controllers
         private readonly ILogger<UsersController> _logger;
         private readonly IRefreshTokenService _refreshTokenService;
         private readonly ILoginHistoryService _loginHistory;
+        private readonly IUserSecurityEventService _securityEvents;
         private readonly IAuthCookieService _authCookies;
         private readonly IStreamService _streamService;
         private readonly IPlatformSanctionService _platformSanctions;
@@ -30,6 +32,7 @@ namespace StreamPlatformBackend.Controllers
             IStreamService streamService,
             IRefreshTokenService refreshTokenService,
             ILoginHistoryService loginHistory,
+            IUserSecurityEventService securityEvents,
             IAuthCookieService authCookies,
             IPlatformSanctionService platformSanctions,
             ICatalogCache catalogCache,
@@ -38,6 +41,7 @@ namespace StreamPlatformBackend.Controllers
             _userService = userService;
             _refreshTokenService = refreshTokenService;
             _loginHistory = loginHistory;
+            _securityEvents = securityEvents;
             _authCookies = authCookies;
             _logger = logger;
             _streamService = streamService;
@@ -91,25 +95,45 @@ namespace StreamPlatformBackend.Controllers
         [EnableRateLimiting("auth")]
         public async Task<IActionResult> Login([FromBody] UserLoginDto dto)
         {
-            var user = await _userService.LoginAsync(dto.LoginOrEmail, dto.Password);
+            var client = SessionClientInfo.FromRequest(Request);
+            var login = await _userService.LoginAsync(dto.LoginOrEmail, dto.Password);
 
-            if (user == null)
-                return Unauthorized(new { message = "Invalid login/email or password" });
-
-            if (await _platformSanctions.BlocksLoginAsync(user.Id))
+            if (login.User == null)
             {
-                var message = await _platformSanctions.GetBlockMessageAsync(
+                if (login.FailedUserId is int failedUserId)
+                {
+                    await _securityEvents.RecordAsync(
+                        failedUserId,
+                        UserSecurityActions.LoginFailed,
+                        client.IpAddress,
+                        client.DeviceLabel);
+                }
+
+                return Unauthorized(new { message = "Invalid login/email or password" });
+            }
+
+            var user = login.User;
+            var loginBlock = await _platformSanctions.GetActiveBlockAsync(
+                user.Id,
+                PlatformSanctionTypes.LoginBan,
+                PlatformSanctionTypes.FullBan);
+            if (loginBlock != null)
+            {
+                await _securityEvents.RecordAsync(
                     user.Id,
-                    PlatformSanctionTypes.LoginBan,
-                    PlatformSanctionTypes.FullBan);
+                    UserSecurityActions.LoginBlocked,
+                    client.IpAddress,
+                    client.DeviceLabel,
+                    LoginBlockDetail(loginBlock.Type));
 
                 return StatusCode(StatusCodes.Status403Forbidden, new
                 {
-                    message = message ?? "Аккаунт заблокирован"
+                    message = string.IsNullOrWhiteSpace(loginBlock.Message)
+                        ? "Аккаунт заблокирован"
+                        : loginBlock.Message
                 });
             }
 
-            var client = SessionClientInfo.FromRequest(Request);
             var pair = await _refreshTokenService.IssueAsync(user, client);
             _authCookies.AppendAuthCookies(Response, Request, pair);
 
@@ -148,17 +172,26 @@ namespace StreamPlatformBackend.Controllers
                 return Unauthorized(new { message = "Invalid or expired refresh token" });
             }
 
-            if (await _platformSanctions.BlocksLoginAsync(pair.UserId))
+            var refreshBlock = await _platformSanctions.GetActiveBlockAsync(
+                pair.UserId,
+                PlatformSanctionTypes.LoginBan,
+                PlatformSanctionTypes.FullBan);
+            if (refreshBlock != null)
             {
+                var refreshClient = SessionClientInfo.FromRequest(Request);
+                await _securityEvents.RecordAsync(
+                    pair.UserId,
+                    UserSecurityActions.LoginBlocked,
+                    refreshClient.IpAddress,
+                    refreshClient.DeviceLabel,
+                    LoginBlockDetail(refreshBlock.Type));
                 await _refreshTokenService.RevokeAllForUserAsync(pair.UserId);
                 _authCookies.ClearAuthCookies(Response, Request);
-                var message = await _platformSanctions.GetBlockMessageAsync(
-                    pair.UserId,
-                    PlatformSanctionTypes.LoginBan,
-                    PlatformSanctionTypes.FullBan);
                 return StatusCode(StatusCodes.Status403Forbidden, new
                 {
-                    message = message ?? "Аккаунт заблокирован"
+                    message = string.IsNullOrWhiteSpace(refreshBlock.Message)
+                        ? "Аккаунт заблокирован"
+                        : refreshBlock.Message
                 });
             }
 
@@ -181,8 +214,19 @@ namespace StreamPlatformBackend.Controllers
         {
             var refreshToken = _authCookies.ReadRefreshToken(Request);
 
+            int? loggedOutUserId = null;
             if (!string.IsNullOrWhiteSpace(refreshToken))
-                await _refreshTokenService.RevokeAsync(refreshToken);
+                loggedOutUserId = await _refreshTokenService.RevokeAsync(refreshToken);
+
+            if (loggedOutUserId is > 0)
+            {
+                var client = SessionClientInfo.FromRequest(Request);
+                await _securityEvents.RecordAsync(
+                    loggedOutUserId.Value,
+                    UserSecurityActions.Logout,
+                    client.IpAddress,
+                    client.DeviceLabel);
+            }
 
             _authCookies.ClearAuthCookies(Response, Request);
             return Ok(new { message = "Logged out" });
@@ -448,6 +492,7 @@ namespace StreamPlatformBackend.Controllers
         /// Проверка существования email (публичный — удобен для валидации на клиенте).
         /// </summary>
         [HttpGet("exists/email/{email}")]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> CheckEmail(string email)
         {
             try
@@ -463,9 +508,10 @@ namespace StreamPlatformBackend.Controllers
         }
 
         /// <summary>
-        /// Проверка существования никнейма (публичный).
+        /// Проверка существования никнейма (публичный, тот же лимит, что у входа).
         /// </summary>
         [HttpGet("exists/nickname/{nickname}")]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> CheckNickname(string nickname)
         {
             try
@@ -483,6 +529,9 @@ namespace StreamPlatformBackend.Controllers
         // -------------------------
         // Helpers
         // -------------------------
+        private static string? LoginBlockDetail(string type) =>
+            type is PlatformSanctionTypes.LoginBan or PlatformSanctionTypes.FullBan ? type : null;
+
         private int GetCurrentUserId()
         {
             var userIdClaim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -520,6 +569,25 @@ namespace StreamPlatformBackend.Controllers
             return filename.StartsWith("/") ? filename : $"/media/users/{userId}/streams/{streamId}/{filename}";
         }
 
+        private static PublicStreamCardDto? MapPublicStream(StreamModel? stream)
+        {
+            if (stream == null)
+                return null;
+
+            return new PublicStreamCardDto
+            {
+                Id = stream.Id,
+                StreamName = stream.StreamName,
+                PreviewUrl = stream.PreviewUrl,
+                TotalViews = stream.TotalViews,
+                StartedAt = stream.StartedAt,
+                EndedAt = stream.EndedAt,
+                IsLive = stream.IsLive,
+                CategoryId = stream.CategoryId,
+                PublicId = stream.PublicId ?? string.Empty
+            };
+        }
+
         private UserPublicProfileDto MapPublicProfile(UserModel user)
         {
             return new UserPublicProfileDto
@@ -531,7 +599,7 @@ namespace StreamPlatformBackend.Controllers
                 BackgroundImage = GetMediaUrl(user.BackgroundImage),
                 RegistrationDate = user.RegistrationDate,
                 IsOnline = user.IsOnline,
-                CurrentStream = user.CurrentStream,
+                CurrentStream = MapPublicStream(user.CurrentStream),
                 SocialLinks = user.SocialLinks.Select(link => new UserSocialLinkDto
                 {
                     Platform = link.Platform,
@@ -625,7 +693,7 @@ namespace StreamPlatformBackend.Controllers
                     StartedAt = s.StartedAt,
                     EndedAt = s.EndedAt,
                     HasRecord = !string.IsNullOrEmpty(s.RecordPath),
-                    RecordPath = s.RecordPath,
+                    RecordPath = null,
                     StreamName = s.StreamName,
                     CategoryName = s.Category?.Name,
                     Tags = s.Tags.Select(st => st.Tag.Name).ToList()

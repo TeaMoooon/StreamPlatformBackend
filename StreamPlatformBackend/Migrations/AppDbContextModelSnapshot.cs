@@ -1023,6 +1023,48 @@ namespace StreamPlatformBackend.Migrations
                     b.ToTable("UserNicknameHistories");
                 });
 
+            modelBuilder.Entity("StreamPlatformBackend.Models.User.UserSecurityEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Details")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
+
+                    b.Property<string>("DeviceLabel")
+                        .IsRequired()
+                        .HasMaxLength(96)
+                        .HasColumnType("character varying(96)");
+
+                    b.Property<string>("IpAddress")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAt");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.ToTable("UserSecurityEvents");
+                });
+
             modelBuilder.Entity("StreamPlatformBackend.Models.User.UserSocialLink", b =>
                 {
                     b.Property<int>("Id")
@@ -1446,6 +1488,17 @@ namespace StreamPlatformBackend.Migrations
                 });
 
             modelBuilder.Entity("StreamPlatformBackend.Models.User.UserNicknameHistory", b =>
+                {
+                    b.HasOne("StreamPlatformBackend.Models.User.UserModel", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("StreamPlatformBackend.Models.User.UserSecurityEvent", b =>
                 {
                     b.HasOne("StreamPlatformBackend.Models.User.UserModel", "User")
                         .WithMany()

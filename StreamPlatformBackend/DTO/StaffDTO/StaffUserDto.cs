@@ -76,4 +76,14 @@ namespace StreamPlatformBackend.DTO.StaffDTO
         public string IpAddress { get; set; } = string.Empty;
         public string DeviceType { get; set; } = string.Empty;
     }
+
+    public class StaffHistorySecurityDto
+    {
+        public long Id { get; set; }
+        public string Action { get; set; } = string.Empty;
+        public string IpAddress { get; set; } = string.Empty;
+        public string DeviceLabel { get; set; } = string.Empty;
+        public string? Details { get; set; }
+        public DateTime CreatedAt { get; set; }
+    }
 }

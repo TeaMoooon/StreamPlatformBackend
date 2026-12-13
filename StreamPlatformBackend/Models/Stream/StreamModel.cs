@@ -38,6 +38,7 @@ namespace StreamPlatformBackend.Models.Stream
         public virtual StreamCategoryModel? Category { get; set; }
 
         public bool RecordEnabled { get; set; } // по умолчанию записываем
+        [JsonIgnore]
         public string? RecordPath { get; set; }         // путь к mp4/mkv
 
         public DateTime? LastPingAt { get; set; }
@@ -45,10 +46,12 @@ namespace StreamPlatformBackend.Models.Stream
 
         /// <summary>Publisher IP at first successful publish for this stream row (IPv4/IPv6).</summary>
         [MaxLength(45)]
+        [JsonIgnore]
         public string? PublisherIp { get; set; }
 
         /// <summary>Most recent publisher IP (reconnect / late on_publish).</summary>
         [MaxLength(45)]
+        [JsonIgnore]
         public string? LastPublisherIp { get; set; }
 
         [Required]

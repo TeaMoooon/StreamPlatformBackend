@@ -16,6 +16,7 @@ namespace StreamPlatformBackend.Data
         public DbSet<UserModel> Users { get; set; }
         public DbSet<RefreshToken> RefreshTokens { get; set; }
         public DbSet<UserLoginHistory> UserLoginHistories { get; set; }
+        public DbSet<UserSecurityEvent> UserSecurityEvents { get; set; }
         public DbSet<UserNicknameHistory> UserNicknameHistories { get; set; }
         public DbSet<SubscriptionModel> Subscriptions { get; set; }
         public DbSet<StreamModel> Streams { get; set; }
@@ -99,6 +100,18 @@ namespace StreamPlatformBackend.Data
 
             modelBuilder.Entity<UserLoginHistory>()
                 .HasIndex(h => new { h.UserId, h.LoggedInAt });
+
+            modelBuilder.Entity<UserSecurityEvent>()
+                .HasOne(e => e.User)
+                .WithMany()
+                .HasForeignKey(e => e.UserId)
+                .OnDelete(DeleteBehavior.Cascade);
+
+            modelBuilder.Entity<UserSecurityEvent>()
+                .HasIndex(e => new { e.UserId, e.CreatedAt });
+
+            modelBuilder.Entity<UserSecurityEvent>()
+                .HasIndex(e => e.CreatedAt);
 
             modelBuilder.Entity<UserNicknameHistory>()
                 .HasOne(h => h.User)

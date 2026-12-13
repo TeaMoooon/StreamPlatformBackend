@@ -102,7 +102,7 @@ namespace StreamPlatformBackend.Controllers
         }
 
         /// <summary>
-        /// Получить список подписчиков данного стримера (публичный/или авторизованный в зависимости от политики).
+        /// Публичный список подписчиков: ник, аватар, эфир, лига, превью и название.
         /// </summary>
         [HttpGet("{streamerId:int}/subscribers")]
         public async Task<IActionResult> GetSubscribers(int streamerId)

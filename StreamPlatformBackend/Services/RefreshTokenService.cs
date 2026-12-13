@@ -19,7 +19,8 @@ namespace StreamPlatformBackend.Services
     {
         Task<AuthTokenPair> IssueAsync(UserModel user, SessionClientInfo? client = null, CancellationToken ct = default);
         Task<AuthTokenPair?> RotateAsync(string rawRefreshToken, SessionClientInfo? client = null, CancellationToken ct = default);
-        Task RevokeAsync(string rawRefreshToken, CancellationToken ct = default);
+        /// <summary>Отзывает живой refresh. Возвращает UserId, если токен был активен.</summary>
+        Task<int?> RevokeAsync(string rawRefreshToken, CancellationToken ct = default);
         Task<bool> RevokeByIdForUserAsync(int userId, long sessionId, CancellationToken ct = default);
         Task RevokeAllForUserAsync(int userId, CancellationToken ct = default);
         Task RevokeAllExceptAsync(int userId, string? keepRawRefreshToken, CancellationToken ct = default);
@@ -202,18 +203,19 @@ namespace StreamPlatformBackend.Services
             return BuildPair(existing.User, newRaw, replacement.Id, replacement.SessionFamilyId);
         }
 
-        public async Task RevokeAsync(string rawRefreshToken, CancellationToken ct = default)
+        public async Task<int?> RevokeAsync(string rawRefreshToken, CancellationToken ct = default)
         {
             if (string.IsNullOrWhiteSpace(rawRefreshToken))
-                return;
+                return null;
 
             var hash = HashToken(rawRefreshToken.Trim());
             var existing = await _db.RefreshTokens.FirstOrDefaultAsync(t => t.TokenHash == hash, ct);
             if (existing == null || existing.RevokedAt != null)
-                return;
+                return null;
 
             existing.RevokedAt = DateTime.UtcNow;
             await _db.SaveChangesAsync(ct);
+            return existing.UserId;
         }
 
         public async Task<bool> RevokeByIdForUserAsync(int userId, long sessionId, CancellationToken ct = default)
