@@ -60,6 +60,7 @@ namespace StreamPlatformBackend.Tests
                 new TestHostEnvironment { EnvironmentName = Environments.Development });
 
             Assert.Contains("https://192.168.1.167", origins);
+            Assert.Contains("https://strimeno.ru", origins);
             Assert.Contains("http://localhost:3000", origins);
             Assert.DoesNotContain("*", origins);
         }

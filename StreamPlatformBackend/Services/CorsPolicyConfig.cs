@@ -31,6 +31,8 @@ namespace StreamPlatformBackend.Services
                 {
                     "https://192.168.1.167",
                     "http://192.168.1.167",
+                    "https://strimeno.ru",
+                    "https://www.strimeno.ru",
                     "http://localhost:3000",
                     "https://localhost:3000",
                     "http://127.0.0.1:3000"
