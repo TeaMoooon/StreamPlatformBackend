@@ -40,6 +40,18 @@ func TestPlayURLUsesStreamKeyFragment(t *testing.T) {
 	}
 }
 
+func TestBandwidthForHeightSeparates1440From1080(t *testing.T) {
+	if got := BandwidthForHeight(1440); got != 12_000_000 {
+		t.Fatalf("1440 bandwidth %d", got)
+	}
+	if got := BandwidthForHeight(1080); got != 6_500_000 {
+		t.Fatalf("1080 bandwidth %d", got)
+	}
+	if got := BandwidthForHeight(720); got != 3_500_000 {
+		t.Fatalf("720 bandwidth %d", got)
+	}
+}
+
 func TestRenditionNameAvoidsCollisions(t *testing.T) {
 	used := map[string]struct{}{}
 	if got := RenditionName(1080, used); got != "1080" {

@@ -65,8 +65,11 @@ func RenditionName(height int, used map[string]struct{}) string {
 
 // BandwidthForHeight is a stable hint for the master playlist.
 // The viewer menu uses the picture height. The bandwidth only orders Auto.
+// 1440p and taller share 12 Mbps so Auto can prefer them over 1080p.
 func BandwidthForHeight(height int) int {
 	switch {
+	case height >= 1440:
+		return 12_000_000
 	case height >= 1080:
 		return 6_500_000
 	case height >= 720:
