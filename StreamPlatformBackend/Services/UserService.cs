@@ -92,6 +92,10 @@ namespace StreamPlatformBackend.Services
                 if (await NicknameExistsAsync(userCreateDto.Nickname))
                     throw new ArgumentException("Никнейм уже используется");
 
+                var passwordError = PasswordRules.ValidateNewPassword(userCreateDto.Password);
+                if (passwordError != null)
+                    throw new ArgumentException(passwordError);
+
                 var passwordHash = _passwordHasher.HashPassword(userCreateDto.Password);
 
                 var user = new UserModel

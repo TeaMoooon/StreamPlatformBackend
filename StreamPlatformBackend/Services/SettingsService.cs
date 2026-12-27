@@ -312,8 +312,9 @@ namespace StreamPlatformBackend.Services
             if (!_passwordHasher.VerifyPassword(currentPassword, user.PasswordHash))
                 throw new ArgumentException("Текущий пароль неверен");
 
-            if (newPassword.Length < 6)
-                throw new ArgumentException("Новый пароль должен быть не менее 6 символов");
+            var passwordError = PasswordRules.ValidateNewPassword(newPassword);
+            if (passwordError != null)
+                throw new ArgumentException(passwordError);
 
             user.PasswordHash = _passwordHasher.HashPassword(newPassword);
             return true;

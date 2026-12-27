@@ -7,6 +7,7 @@
 | `nginx.conf` | `/etc/nginx/nginx.conf` |
 | `security-headers.conf` | `/etc/nginx/snippets/security-headers.conf` |
 | `staff-frontend.conf` | `/etc/nginx/snippets/staff-frontend.conf` |
+| `frontend-cache.conf` | `/etc/nginx/snippets/frontend-cache.conf` |
 | `streamplatform-backend.service` | `/etc/systemd/system/streamplatform-backend.service` |
 | `mediamtx.yml` | `/etc/mediamtx/mediamtx.yml` |
 | `mediamtx.service` | `/etc/systemd/system/mediamtx.service` |
@@ -66,6 +67,7 @@ sudo systemctl restart mediamtx
 ```bash
 sudo cp /var/www/StreamPlatformBackend/deploy/ubuntu/security-headers.conf /etc/nginx/snippets/security-headers.conf
 sudo cp /var/www/StreamPlatformBackend/deploy/ubuntu/staff-frontend.conf /etc/nginx/snippets/staff-frontend.conf
+sudo cp /var/www/StreamPlatformBackend/deploy/ubuntu/frontend-cache.conf /etc/nginx/snippets/frontend-cache.conf
 sudo cp /var/www/StreamPlatformBackend/deploy/ubuntu/nginx.conf /etc/nginx/nginx.conf
 sudo nginx -t && sudo systemctl reload nginx
 ```

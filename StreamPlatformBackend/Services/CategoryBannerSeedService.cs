@@ -33,6 +33,14 @@ namespace StreamPlatformBackend.Services
 
             var categories = await _context.StreamCategories.ToListAsync();
             var updated = false;
+            var russianNames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["just-chatting"] = "Общение",
+                ["games"] = "Игры",
+                ["music"] = "Музыка",
+                ["art"] = "Творчество",
+                ["chess"] = "Шахматы",
+            };
 
             foreach (var category in categories)
             {
@@ -40,14 +48,20 @@ namespace StreamPlatformBackend.Services
                     continue;
 
                 var slug = category.Slug.Trim().ToLowerInvariant();
+                if (russianNames.TryGetValue(slug, out var russianName) && category.Name != russianName)
+                {
+                    category.Name = russianName;
+                    updated = true;
+                }
+
                 var fileName = $"{slug}.svg";
                 var filePath = Path.Combine(categoriesDir, fileName);
-
-                if (!File.Exists(filePath))
+                var svg = BuildCategorySvg(category.Name ?? slug, slug);
+                var existing = File.Exists(filePath) ? await File.ReadAllTextAsync(filePath) : null;
+                if (existing != svg)
                 {
-                    var svg = BuildCategorySvg(category.Name ?? slug, slug);
                     await File.WriteAllTextAsync(filePath, svg);
-                    _logger.LogInformation("Created category banner {FileName}", fileName);
+                    _logger.LogInformation("Wrote category banner {FileName}", fileName);
                 }
 
                 var bannerUrl = $"/media/categories/{fileName}";
