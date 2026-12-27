@@ -424,3 +424,5 @@ app.MapHub<StreamHub>("/hubs/streamHub");
 app.MapHub<NotificationHub>("/hubs/notificationHub");
 
 app.Run();
+
+public partial class Program { }

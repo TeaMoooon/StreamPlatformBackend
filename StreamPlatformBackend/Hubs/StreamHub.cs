@@ -2,7 +2,6 @@ using Microsoft.AspNetCore.SignalR;
 using StreamPlatformBackend.Constants;
 using StreamPlatformBackend.DTO.StreamDTO;
 using StreamPlatformBackend.Helpers;
-using StreamPlatformBackend.Models.Enums;
 using StreamPlatformBackend.Services;
 using System.Collections.Concurrent;
 using System.Security.Claims;
@@ -55,33 +54,15 @@ namespace StreamPlatformBackend.Hubs
             if (userId == streamerId) return true;
             if (await _streamChatBanService.IsBannedAsync(streamerId, userId))
                 return false;
-            if (IsPlatformAdminPrincipal(Context.User))
-                return true;
             return await _redisChatService.IsChatManagerAsync(streamerId, userId);
         }
-
-        private async Task<string> GetUserRoleAsync(int userId, int streamerId)
-        {
-            if (userId == streamerId) return "Streamer";
-            if (await _redisChatService.IsModeratorAsync(streamerId, userId)) return "Moderator";
-            if (await _redisChatService.IsAssistantAsync(streamerId, userId)) return "Assistant";
-            // Chat badge "Admin" = platform Admin/Owner (not channel team).
-            if (IsPlatformAdminPrincipal(Context.User))
-                return "Admin";
-            return "User";
-        }
-
-        private static bool IsPlatformAdminPrincipal(System.Security.Claims.ClaimsPrincipal? user) =>
-            user?.IsInRole(UserRole.Admin) == true
-            || user?.IsInRole(UserRole.Owner) == true
-            || user?.IsInRole(UserRole.LegacySuperAdmin) == true;
 
         private bool CanModerateTarget(string actorRole, string targetRole, int actorId, int targetId, int streamerId)
         {
             if (actorId == targetId) return false;
             if (targetId == streamerId) return false;
-            if (targetRole is "Streamer" or "Admin") return false;
-            if (targetRole == "Moderator" && actorRole != "Streamer" && actorRole != "Admin")
+            if (targetRole == "Streamer") return false;
+            if (targetRole == "Moderator" && actorRole != "Streamer")
                 return false;
             if (targetRole == "Assistant" && actorRole == "Assistant")
                 return false;
@@ -240,14 +221,9 @@ namespace StreamPlatformBackend.Hubs
                     return;
                 }
 
-                string role = "User";
-                if (userId == streamerId) role = "Streamer";
-                else if (await _redisChatService.IsModeratorAsync(streamerId, userId)) role = "Moderator";
-                else if (await _redisChatService.IsAssistantAsync(streamerId, userId)) role = "Assistant";
-                else if (IsPlatformAdminPrincipal(Context.User))
-                    role = "Admin";
+                string role = await GetTeamMemberRoleAsync(userId, streamerId);
 
-                var bypassSlowMode = role is "Streamer" or "Moderator" or "Assistant" or "Admin";
+                var bypassSlowMode = role is "Streamer" or "Moderator" or "Assistant";
                 var bypassChatMode = bypassSlowMode;
 
                 if (await _platformSanctions.BlocksChatAsync(userId))
@@ -328,7 +304,7 @@ namespace StreamPlatformBackend.Hubs
             }
         }
 
-        /// <summary>Фаза 1: настройка slow mode (UI — в следующих этапах). Только стример/мод/admin.</summary>
+        /// <summary>Slow mode чата канала. Только стример и команда этого канала.</summary>
         public async Task SetChatSlowMode(int seconds)
         {
             try
@@ -421,7 +397,7 @@ namespace StreamPlatformBackend.Hubs
                     return;
                 }
 
-                var actorRole = await GetUserRoleAsync(userId, streamerId);
+                var actorRole = await GetTeamMemberRoleAsync(userId, streamerId);
                 if (!CanModerateTarget(actorRole, target.Role, userId, target.UserId, streamerId))
                 {
                     await Clients.Caller.SendAsync("Error", "ChatForbidden");
@@ -502,7 +478,7 @@ namespace StreamPlatformBackend.Hubs
                     return;
                 }
 
-                var actorRole = await GetUserRoleAsync(userId, streamerId);
+                var actorRole = await GetTeamMemberRoleAsync(userId, streamerId);
                 var targetRole = await GetTeamMemberRoleAsync(targetUserId, streamerId);
 
                 if (!CanModerateTarget(actorRole, targetRole, userId, targetUserId, streamerId))
@@ -576,7 +552,7 @@ namespace StreamPlatformBackend.Hubs
                     return;
                 }
 
-                var actorRole = await GetUserRoleAsync(userId, streamerId);
+                var actorRole = await GetTeamMemberRoleAsync(userId, streamerId);
                 var targetRole = await GetTeamMemberRoleAsync(targetUserId, streamerId);
 
                 if (!CanModerateTarget(actorRole, targetRole, userId, targetUserId, streamerId))

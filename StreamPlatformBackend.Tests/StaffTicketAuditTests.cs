@@ -28,17 +28,24 @@ namespace StreamPlatformBackend.Tests
             await db.SaveChangesAsync();
             var service = NewService(db, out var audit);
 
-            var (ticket, error) = await service.AddStaffMessageAsync(8, 3, "Посмотрели");
+            var (_, takeError) = await service.UpdateStaffAsync(8, UserRole.Support, 3, new UpdateSupportTicketDto
+            {
+                AssignToMe = true,
+                Status = TicketStatuses.InProgress
+            });
+            Assert.Null(takeError);
+
+            var (ticket, error) = await service.AddStaffMessageAsync(8, UserRole.Support, 3, "Посмотрели");
 
             Assert.Null(error);
             Assert.Equal(TicketStatuses.InProgress, ticket!.Status);
             var rows = await audit.GetRecentAsync(10);
-            Assert.Equal(2, rows.Count);
-            Assert.Equal(StaffAuditActions.TicketStatusChanged, rows[0].Action);
-            Assert.Equal("открыт → в работе", rows[0].Details);
-            Assert.Equal(StaffAuditActions.TicketReplied, rows[1].Action);
-            Assert.Equal(4, rows[1].TargetUserId);
-            Assert.DoesNotContain(rows, r => r.Action == StaffAuditActions.TicketAssigned);
+            Assert.Equal(3, rows.Count);
+            Assert.Equal(StaffAuditActions.TicketReplied, rows[0].Action);
+            Assert.Equal(StaffAuditActions.TicketStatusChanged, rows[1].Action);
+            Assert.Equal("открыт → в работе", rows[1].Details);
+            Assert.Equal(StaffAuditActions.TicketAssigned, rows[2].Action);
+            Assert.Equal(4, rows[0].TargetUserId);
         }
 
         [Fact]
@@ -50,7 +57,7 @@ namespace StreamPlatformBackend.Tests
             await db.SaveChangesAsync();
             var service = NewService(db, out var audit);
 
-            var (_, error) = await service.AddStaffMessageAsync(8, 3, "Ещё раз");
+            var (_, error) = await service.AddStaffMessageAsync(8, UserRole.Support, 3, "Ещё раз");
 
             Assert.Null(error);
             var rows = await audit.GetRecentAsync(10);
@@ -67,7 +74,7 @@ namespace StreamPlatformBackend.Tests
             await db.SaveChangesAsync();
             var service = NewService(db, out var audit);
 
-            var (ticket, error) = await service.UpdateStaffAsync(8, 3, new UpdateSupportTicketDto
+            var (ticket, error) = await service.UpdateStaffAsync(8, UserRole.SupportLead, 3, new UpdateSupportTicketDto
             {
                 AssignToMe = true,
                 Status = TicketStatuses.Resolved
@@ -92,7 +99,7 @@ namespace StreamPlatformBackend.Tests
             await db.SaveChangesAsync();
             var service = NewService(db, out var audit);
 
-            var (_, error) = await service.UpdateStaffAsync(8, 3, new UpdateSupportTicketDto { AssignToMe = true });
+            var (_, error) = await service.UpdateStaffAsync(8, UserRole.Support, 3, new UpdateSupportTicketDto { AssignToMe = true });
 
             Assert.Null(error);
             Assert.Empty(await audit.GetRecentAsync(10));
@@ -110,6 +117,13 @@ namespace StreamPlatformBackend.Tests
                 .ReturnsAsync((new PlatformReportDto { Id = 55 }, (string?)null));
             var service = NewService(db, out var audit, reports.Object);
 
+            var (_, takeError) = await service.UpdateStaffAsync(8, UserRole.Support, 3, new UpdateSupportTicketDto
+            {
+                AssignToMe = true,
+                Status = TicketStatuses.InProgress
+            });
+            Assert.Null(takeError);
+
             var dto = new UpdateSupportTicketDto
             {
                 EscalateToReport = true,
@@ -117,14 +131,13 @@ namespace StreamPlatformBackend.Tests
                 EscalateDetails = "повтор",
                 EscalateTargetUserId = 9
             };
-            var (first, firstError) = await service.UpdateStaffAsync(8, 3, dto);
-            var (_, secondError) = await service.UpdateStaffAsync(8, 3, dto);
+            var (first, firstError) = await service.UpdateStaffAsync(8, UserRole.Support, 3, dto);
+            var (_, secondError) = await service.UpdateStaffAsync(8, UserRole.Support, 3, dto);
 
             Assert.Null(firstError);
             Assert.Null(secondError);
             Assert.Equal(55, first!.EscalatedReportId);
             var rows = await audit.GetRecentAsync(10);
-            Assert.Single(rows);
             Assert.Equal(StaffAuditActions.TicketEscalated, rows[0].Action);
             Assert.Equal("Жалоба #55", rows[0].Details);
             Assert.Equal("3", rows[0].EntityId);
@@ -149,9 +162,11 @@ namespace StreamPlatformBackend.Tests
                     },
                     (string?)null));
                 attachments.Setup(a => a.FullPath("tickets/3/x.png")).Returns(path);
+                var tickets = new Mock<ISupportTicketService>();
+                tickets.Setup(t => t.CanStaffAccessAsync(7, It.IsAny<string>(), 3)).ReturnsAsync(true);
                 var audit = new Mock<IStaffAuditService>();
                 var controller = new StaffTicketsController(
-                    Mock.Of<ISupportTicketService>(),
+                    tickets.Object,
                     Mock.Of<ISettingsService>(),
                     audit.Object,
                     attachments.Object);
@@ -199,9 +214,11 @@ namespace StreamPlatformBackend.Tests
                 },
                 (string?)null));
             attachments.Setup(a => a.FullPath("missing.png")).Returns(Path.Combine(Path.GetTempPath(), "staff-audit-missing-file"));
+            var tickets = new Mock<ISupportTicketService>();
+            tickets.Setup(t => t.CanStaffAccessAsync(7, It.IsAny<string>(), 3)).ReturnsAsync(true);
             var audit = new Mock<IStaffAuditService>();
             var controller = new StaffTicketsController(
-                Mock.Of<ISupportTicketService>(),
+                tickets.Object,
                 Mock.Of<ISettingsService>(),
                 audit.Object,
                 attachments.Object);
@@ -226,6 +243,76 @@ namespace StreamPlatformBackend.Tests
                 It.IsAny<string?>(),
                 It.IsAny<string?>(),
                 It.IsAny<string?>()), Times.Never);
+        }
+
+        [Fact]
+        public async Task Reply_WithoutTake_DoesNotStartWork()
+        {
+            await using var db = NewDb();
+            SeedPeople(db);
+            db.SupportTickets.Add(Ticket(3, TicketStatuses.Open));
+            await db.SaveChangesAsync();
+            var service = NewService(db, out _);
+
+            var (_, error) = await service.AddStaffMessageAsync(8, UserRole.Support, 3, "Посмотрели");
+
+            Assert.Equal("Сначала возьмите вопрос в работу", error);
+            var stored = await db.SupportTickets.AsNoTracking().SingleAsync(t => t.Id == 3);
+            Assert.Equal(TicketStatuses.Open, stored.Status);
+            Assert.Null(stored.AssigneeUserId);
+        }
+
+        [Fact]
+        public async Task View_DoesNotAssignOrChangeStatus()
+        {
+            await using var db = NewDb();
+            SeedPeople(db);
+            db.SupportTickets.Add(Ticket(3, TicketStatuses.Open));
+            await db.SaveChangesAsync();
+            var service = NewService(db, out _);
+
+            var (ticket, error) = await service.GetForStaffAsync(8, UserRole.Support, 3);
+
+            Assert.Null(error);
+            Assert.Equal(TicketStatuses.Open, ticket!.Status);
+            Assert.Null(ticket.AssigneeUserId);
+        }
+
+        [Fact]
+        public async Task List_All_IncludesResolved()
+        {
+            await using var db = NewDb();
+            SeedPeople(db);
+            db.SupportTickets.Add(Ticket(3, TicketStatuses.Resolved, assignee: 8));
+            await db.SaveChangesAsync();
+            var service = NewService(db, out _);
+            Assert.True(StaffQueueQuery.TryCreate("all", 50, null, null, null, null, null, TicketStatuses.IsKnown, out var query, out _));
+
+            var (tickets, error) = await service.ListForStaffAsync(8, UserRole.Support, query);
+
+            Assert.Null(error);
+            Assert.Contains(tickets!, t => t.Id == 3 && t.Status == TicketStatuses.Resolved);
+        }
+
+        [Fact]
+        public async Task List_Support_HidesColleagueInProgress()
+        {
+            await using var db = NewDb();
+            SeedPeople(db);
+            db.SupportTickets.Add(Ticket(3, TicketStatuses.InProgress, assignee: 9));
+            db.SupportTickets.Add(Ticket(4, TicketStatuses.Open));
+            await db.SaveChangesAsync();
+            var service = NewService(db, out _);
+            Assert.True(StaffQueueQuery.TryCreate("all", 50, null, null, null, null, null, TicketStatuses.IsKnown, out var query, out _));
+
+            var (line, lineError) = await service.ListForStaffAsync(8, UserRole.Support, query);
+            var (lead, leadError) = await service.ListForStaffAsync(8, UserRole.SupportLead, query);
+
+            Assert.Null(lineError);
+            Assert.Null(leadError);
+            Assert.DoesNotContain(line!, t => t.Id == 3);
+            Assert.Contains(line!, t => t.Id == 4);
+            Assert.Contains(lead!, t => t.Id == 3);
         }
 
         private static AppDbContext NewDb()

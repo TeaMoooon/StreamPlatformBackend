@@ -16,17 +16,20 @@ namespace StreamPlatformBackend.Controllers
         private readonly IStaffAuditService _staffAuditService;
         private readonly IStaffUserService _staffUsers;
         private readonly IStaffStatsService _staffStats;
+        private readonly ISupportTicketService _tickets;
         private readonly ILogger<StaffController> _logger;
 
         public StaffController(
             IStaffAuditService staffAuditService,
             IStaffUserService staffUsers,
             IStaffStatsService staffStats,
+            ISupportTicketService tickets,
             ILogger<StaffController> logger)
         {
             _staffAuditService = staffAuditService;
             _staffUsers = staffUsers;
             _staffStats = staffStats;
+            _tickets = tickets;
             _logger = logger;
         }
 
@@ -52,7 +55,9 @@ namespace StreamPlatformBackend.Controllers
                     canAccessStaffPanel = UserRole.CanAccessStaffPanel(role),
                     canManageTickets = UserRole.CanManageTickets(role),
                     canModeratePlatform = UserRole.CanModeratePlatform(role),
-                    canManageStaffRoles = UserRole.CanManageStaffRoles(role)
+                    canManageStaffRoles = UserRole.CanManageStaffRoles(role),
+                    canSeeOthersTickets = StaffQueueAccess.CanSeeOthersTickets(role),
+                    canSeeOthersSafetyCases = StaffQueueAccess.CanSeeOthersSafetyCases(role)
                 }
             }));
         }
@@ -66,6 +71,7 @@ namespace StreamPlatformBackend.Controllers
             [FromQuery] bool includeAccess = false,
             [FromQuery] long? beforeId = null)
         {
+            var role = UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role) ?? UserRole.User);
             var logs = await _staffAuditService.GetRecentAsync(take, includeAccess, beforeId);
             return Ok(logs.Select(l => new
             {
@@ -73,7 +79,7 @@ namespace StreamPlatformBackend.Controllers
                 l.Action,
                 l.EntityType,
                 l.EntityId,
-                l.Details,
+                Details = StaffAuditVisibility.DetailsFor(role, l.Action, l.Details),
                 l.CreatedAt,
                 ActorUserId = l.ActorUserId,
                 ActorNickname = l.Actor?.Nickname,
@@ -128,17 +134,20 @@ namespace StreamPlatformBackend.Controllers
         }
 
         [HttpGet("users/{id:int}")]
-        public async Task<IActionResult> GetUser(int id)
+        public async Task<IActionResult> GetUser(int id, [FromQuery] long? ticketId = null)
         {
             var viewerRole = UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role) ?? UserRole.User);
             var user = await _staffUsers.GetByIdAsync(id);
             if (user == null) return NotFound(new { message = "Пользователь не найден" });
 
-            // Support sees the short ticket card: masked email and a count, not sanction reasons.
+            // Support keeps a masked email. Sanction reasons appear only for the author of a ticket they can open.
             if (!UserRole.CanModeratePlatform(viewerRole))
             {
                 user.Email = MaskEmail(user.Email);
-                user.ActiveSanctions.Clear();
+                var revealReasons = ticketId is > 0
+                    && await _tickets.CanStaffSeeAuthorSanctionsAsync(GetCurrentUserId(), viewerRole, ticketId.Value, id);
+                if (!revealReasons)
+                    user.ActiveSanctions.Clear();
             }
 
             return Ok(user);
@@ -148,13 +157,40 @@ namespace StreamPlatformBackend.Controllers
         public Task<IActionResult> SanctionHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
             => HistoryPage(id, UserRole.CanModeratePlatform, () => _staffUsers.ListSanctionHistoryAsync(id, take, beforeId));
 
+        [HttpGet("colleagues")]
+        public async Task<IActionResult> Colleagues([FromQuery] string? queue = null)
+        {
+            var role = UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role) ?? UserRole.User);
+            var ticketsQueue = string.Equals(queue, "tickets", StringComparison.OrdinalIgnoreCase);
+            var safetyQueue = string.Equals(queue, "reports", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(queue, "appeals", StringComparison.OrdinalIgnoreCase);
+            if (ticketsQueue && !StaffQueueAccess.CanSeeOthersTickets(role))
+                return Forbid();
+            if (safetyQueue && !StaffQueueAccess.CanSeeOthersSafetyCases(role))
+                return Forbid();
+            if (!ticketsQueue && !safetyQueue
+                && !StaffQueueAccess.CanSeeOthersTickets(role)
+                && !StaffQueueAccess.CanSeeOthersSafetyCases(role))
+                return Forbid();
+
+            var items = await _staffUsers.ListColleaguesAsync(role, queue);
+            return Ok(items.Select(c => new
+            {
+                c.Id,
+                c.Nickname,
+                role = UserRole.Normalize(c.Role)
+            }));
+        }
+
         [HttpGet("users/{id:int}/history/tickets")]
         public Task<IActionResult> TicketHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
-            => HistoryPage(id, UserRole.CanManageTickets, () => _staffUsers.ListTicketHistoryAsync(id, take, beforeId));
+            => HistoryPage(id, UserRole.CanManageTickets, () =>
+                _staffUsers.ListTicketHistoryAsync(id, take, beforeId, GetCurrentUserId(), UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role))));
 
         [HttpGet("users/{id:int}/history/reports")]
         public Task<IActionResult> ReportHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)
-            => HistoryPage(id, UserRole.CanModeratePlatform, () => _staffUsers.ListReportHistoryAsync(id, take, beforeId));
+            => HistoryPage(id, UserRole.CanModeratePlatform, () =>
+                _staffUsers.ListReportHistoryAsync(id, take, beforeId, GetCurrentUserId(), UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role))));
 
         [HttpGet("users/{id:int}/history/logins")]
         public Task<IActionResult> LoginHistory(int id, [FromQuery] int take = 10, [FromQuery] long? beforeId = null)

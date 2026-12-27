@@ -16,10 +16,12 @@ namespace StreamPlatformBackend.Services
         Task<List<SupportTicketDto>> ListForUserAsync(int userId);
         Task<(SupportTicketDto? ticket, string? error)> GetForUserAsync(int userId, long ticketId);
         Task<(SupportTicketDto? ticket, string? error)> AddUserMessageAsync(int userId, long ticketId, string message);
-        Task<List<SupportTicketDto>> ListForStaffAsync(string? status = null, int take = 50);
-        Task<(SupportTicketDto? ticket, string? error)> GetForStaffAsync(long ticketId);
-        Task<(SupportTicketDto? ticket, string? error)> AddStaffMessageAsync(int staffUserId, long ticketId, string message);
-        Task<(SupportTicketDto? ticket, string? error)> UpdateStaffAsync(int staffUserId, long ticketId, UpdateSupportTicketDto dto);
+        Task<(List<SupportTicketDto>? tickets, string? error)> ListForStaffAsync(int actorUserId, string actorRole, StaffQueueQuery query);
+        Task<(SupportTicketDto? ticket, string? error)> GetForStaffAsync(int actorUserId, string actorRole, long ticketId);
+        Task<(SupportTicketDto? ticket, string? error)> AddStaffMessageAsync(int staffUserId, string actorRole, long ticketId, string message, bool requireTaken = true);
+        Task<(SupportTicketDto? ticket, string? error)> UpdateStaffAsync(int staffUserId, string actorRole, long ticketId, UpdateSupportTicketDto dto);
+        Task<bool> CanStaffAccessAsync(int actorUserId, string actorRole, long ticketId);
+        Task<bool> CanStaffSeeAuthorSanctionsAsync(int actorUserId, string actorRole, long ticketId, int authorUserId);
     }
 
     public class SupportTicketService : ISupportTicketService
@@ -165,27 +167,23 @@ namespace StreamPlatformBackend.Services
             return (await MapAsync(ticketId), null);
         }
 
-        public async Task<List<SupportTicketDto>> ListForStaffAsync(string? status = null, int take = 50)
+        public async Task<(List<SupportTicketDto>? tickets, string? error)> ListForStaffAsync(
+            int actorUserId,
+            string actorRole,
+            StaffQueueQuery filter)
         {
-            take = Math.Clamp(take, 1, 200);
-            var query = _context.SupportTickets.AsNoTracking().AsQueryable();
+            if (!CanUseLeadFilters(actorRole, filter, ticketsQueue: true, out var filterError))
+                return (null, filterError);
 
-            if (!string.IsNullOrWhiteSpace(status))
-            {
-                var normalized = status.Trim().ToLowerInvariant();
-                // Staff "Открытые" = open queue (open + in_progress + waiting_user), like reports.
-                if (normalized == TicketStatuses.Open)
-                    query = query.Where(t =>
-                        t.Status == TicketStatuses.Open
-                        || t.Status == TicketStatuses.InProgress
-                        || t.Status == TicketStatuses.WaitingUser);
-                else if (TicketStatuses.IsKnown(normalized))
-                    query = query.Where(t => t.Status == normalized);
-            }
+            var query = _context.SupportTickets.AsNoTracking().AsQueryable();
+            query = ApplyTicketVisibility(query, actorUserId, actorRole);
+            query = ApplyTicketStatus(query, filter.Status);
+            query = ApplyTicketDates(query, filter);
+            query = ApplyTicketPeople(query, filter);
 
             var ids = await query
                 .OrderByDescending(t => t.UpdatedAt)
-                .Take(take)
+                .Take(filter.Take)
                 .Select(t => t.Id)
                 .ToListAsync();
 
@@ -195,20 +193,61 @@ namespace StreamPlatformBackend.Services
                 var mapped = await MapAsync(id);
                 if (mapped != null) result.Add(mapped);
             }
-            return result;
+            return (result, null);
         }
 
-        public async Task<(SupportTicketDto? ticket, string? error)> GetForStaffAsync(long ticketId)
+        public async Task<(SupportTicketDto? ticket, string? error)> GetForStaffAsync(
+            int actorUserId,
+            string actorRole,
+            long ticketId)
         {
-            var exists = await _context.SupportTickets.AnyAsync(t => t.Id == ticketId);
-            if (!exists) return (null, "Тикет не найден");
+            var ticket = await _context.SupportTickets.AsNoTracking()
+                .Where(t => t.Id == ticketId)
+                .Select(t => new { t.Id, t.AssigneeUserId })
+                .FirstOrDefaultAsync();
+            if (ticket == null) return (null, "Тикет не найден");
+            if (!StaffQueueAccess.CanViewTicket(actorRole, actorUserId, ticket.AssigneeUserId))
+                return (null, "Нет доступа");
             return (await MapAsync(ticketId), null);
+        }
+
+        public async Task<bool> CanStaffAccessAsync(int actorUserId, string actorRole, long ticketId)
+        {
+            var assignee = await _context.SupportTickets.AsNoTracking()
+                .Where(t => t.Id == ticketId)
+                .Select(t => t.AssigneeUserId)
+                .FirstOrDefaultAsync();
+            var exists = await _context.SupportTickets.AsNoTracking().AnyAsync(t => t.Id == ticketId);
+            return exists && StaffQueueAccess.CanViewTicket(actorRole, actorUserId, assignee);
+        }
+
+        public async Task<bool> CanStaffSeeAuthorSanctionsAsync(
+            int actorUserId,
+            string actorRole,
+            long ticketId,
+            int authorUserId)
+        {
+            var ticket = await _context.SupportTickets.AsNoTracking()
+                .Where(t => t.Id == ticketId)
+                .Select(t => new { t.UserId, t.AssigneeUserId })
+                .FirstOrDefaultAsync();
+
+            return StaffTicketSanctionVisibility.CanSeeAuthorReasons(
+                actorRole,
+                actorUserId,
+                authorUserId,
+                ticketId,
+                ticket?.UserId,
+                ticket?.AssigneeUserId,
+                ticket != null);
         }
 
         public async Task<(SupportTicketDto? ticket, string? error)> AddStaffMessageAsync(
             int staffUserId,
+            string actorRole,
             long ticketId,
-            string message)
+            string message,
+            bool requireTaken = true)
         {
             var body = (message ?? string.Empty).Trim();
             if (body.Length < 1) return (null, "Пустое сообщение");
@@ -216,8 +255,13 @@ namespace StreamPlatformBackend.Services
 
             var ticket = await _context.SupportTickets.FirstOrDefaultAsync(t => t.Id == ticketId);
             if (ticket == null) return (null, "Тикет не найден");
+            if (!StaffQueueAccess.CanViewTicket(actorRole, staffUserId, ticket.AssigneeUserId))
+                return (null, "Нет доступа");
+            if (requireTaken && !StaffQueueAccess.CanWorkTicket(actorRole, staffUserId, ticket.AssigneeUserId))
+                return (null, "Сначала возьмите вопрос в работу");
+            if (ticket.Status is TicketStatuses.Resolved or TicketStatuses.Closed)
+                return (null, "Тикет закрыт");
 
-            var previousStatus = ticket.Status;
             var staffMessage = new SupportTicketMessage
             {
                 AuthorUserId = staffUserId,
@@ -226,9 +270,6 @@ namespace StreamPlatformBackend.Services
                 CreatedAt = DateTime.UtcNow
             };
             ticket.Messages.Add(staffMessage);
-            ticket.AssigneeUserId ??= staffUserId;
-            if (ticket.Status is TicketStatuses.Open or TicketStatuses.WaitingUser)
-                ticket.Status = TicketStatuses.InProgress;
             ticket.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 
@@ -238,17 +279,6 @@ namespace StreamPlatformBackend.Services
                 targetUserId: ticket.UserId,
                 entityType: "SupportTicket",
                 entityId: ticket.Id.ToString());
-            if (!string.Equals(previousStatus, ticket.Status, StringComparison.Ordinal))
-            {
-                await _audit.WriteAsync(
-                    staffUserId,
-                    StaffAuditActions.TicketStatusChanged,
-                    targetUserId: ticket.UserId,
-                    entityType: "SupportTicket",
-                    entityId: ticket.Id.ToString(),
-                    details: StatusChangeDetail(previousStatus, ticket.Status));
-            }
-
             var preview = body.Length > 160 ? body[..157] + "..." : body;
             await NotifyTicketOwnerAsync(
                 ticket.UserId,
@@ -262,6 +292,7 @@ namespace StreamPlatformBackend.Services
 
         public async Task<(SupportTicketDto? ticket, string? error)> UpdateStaffAsync(
             int staffUserId,
+            string actorRole,
             long ticketId,
             UpdateSupportTicketDto dto)
         {
@@ -269,13 +300,30 @@ namespace StreamPlatformBackend.Services
                 .Include(t => t.Messages)
                 .FirstOrDefaultAsync(t => t.Id == ticketId);
             if (ticket == null) return (null, "Тикет не найден");
+            if (!StaffQueueAccess.CanViewTicket(actorRole, staffUserId, ticket.AssigneeUserId))
+                return (null, "Нет доступа");
 
             var previousAssignee = ticket.AssigneeUserId;
             var previousStatus = ticket.Status;
             var hadReport = ticket.EscalatedReportId != null;
+            var taking = dto.AssignToMe || string.Equals(dto.Status, TicketStatuses.InProgress, StringComparison.OrdinalIgnoreCase);
 
-            if (dto.AssignToMe && ticket.AssigneeUserId != staffUserId)
+            if (taking)
+            {
+                if (!StaffQueueAccess.IsFree(ticket.AssigneeUserId)
+                    && ticket.AssigneeUserId != staffUserId
+                    && !StaffQueueAccess.CanSeeOthersTickets(actorRole))
+                    return (null, "Вопрос уже в работе у другого сотрудника");
                 ticket.AssigneeUserId = staffUserId;
+                if (ticket.Status is TicketStatuses.Open or TicketStatuses.WaitingUser)
+                    ticket.Status = TicketStatuses.InProgress;
+            }
+            else if (!taking
+                     && (dto.EscalateToReport || !string.IsNullOrWhiteSpace(dto.Status))
+                     && !StaffQueueAccess.CanWorkTicket(actorRole, staffUserId, ticket.AssigneeUserId))
+            {
+                return (null, "Сначала возьмите вопрос в работу");
+            }
 
             var notifyTerminalStatus = false;
             if (!string.IsNullOrWhiteSpace(dto.Status))
@@ -428,6 +476,72 @@ namespace StreamPlatformBackend.Services
             ticket.EscalatedReportId = report?.Id;
             ticket.Category = TicketCategories.Abuse;
             return (true, null);
+        }
+
+        private static IQueryable<SupportTicket> ApplyTicketVisibility(
+            IQueryable<SupportTicket> query,
+            int actorUserId,
+            string actorRole)
+        {
+            if (StaffQueueAccess.CanSeeOthersTickets(actorRole))
+                return query;
+            return query.Where(t => t.AssigneeUserId == null || t.AssigneeUserId == actorUserId);
+        }
+
+        private static IQueryable<SupportTicket> ApplyTicketStatus(IQueryable<SupportTicket> query, string status)
+        {
+            if (status == "all")
+                return query;
+            if (status == TicketStatuses.Open)
+                return query.Where(t =>
+                    t.Status == TicketStatuses.Open
+                    || t.Status == TicketStatuses.InProgress
+                    || t.Status == TicketStatuses.WaitingUser);
+            return query.Where(t => t.Status == status);
+        }
+
+        private static IQueryable<SupportTicket> ApplyTicketDates(IQueryable<SupportTicket> query, StaffQueueQuery filter)
+        {
+            if (filter.FromUtc.HasValue)
+                query = query.Where(t => t.CreatedAt >= filter.FromUtc.Value);
+            if (filter.ToUtc.HasValue)
+                query = query.Where(t => t.CreatedAt <= filter.ToUtc.Value);
+            return query;
+        }
+
+        private static IQueryable<SupportTicket> ApplyTicketPeople(IQueryable<SupportTicket> query, StaffQueueQuery filter)
+        {
+            if (filter.AssigneeUserId.HasValue)
+                query = query.Where(t => t.AssigneeUserId == filter.AssigneeUserId.Value);
+            if (filter.UserId.HasValue)
+                query = query.Where(t => t.UserId == filter.UserId.Value);
+            else if (!string.IsNullOrWhiteSpace(filter.User))
+            {
+                if (int.TryParse(filter.User, out var id) && id > 0)
+                    query = query.Where(t => t.UserId == id);
+                else
+                {
+                    var nick = filter.User.ToLower();
+                    query = query.Where(t => t.User != null && t.User.Nickname.ToLower().Contains(nick));
+                }
+            }
+            return query;
+        }
+
+        internal static bool CanUseLeadFilters(string actorRole, StaffQueueQuery filter, bool ticketsQueue, out string? error)
+        {
+            error = null;
+            var canSeeOthers = ticketsQueue
+                ? StaffQueueAccess.CanSeeOthersTickets(actorRole)
+                : StaffQueueAccess.CanSeeOthersSafetyCases(actorRole);
+            if (canSeeOthers)
+                return true;
+            if (filter.AssigneeUserId.HasValue || filter.UserId.HasValue || !string.IsNullOrWhiteSpace(filter.User))
+            {
+                error = "Фильтр по сотруднику и пользователю доступен руководителю";
+                return false;
+            }
+            return true;
         }
 
         private async Task<SupportTicketDto?> MapAsync(long id)

@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using StreamPlatformBackend.Constants;
 using StreamPlatformBackend.DTO.StaffDTO;
+using StreamPlatformBackend.Models.Enums;
 using StreamPlatformBackend.Services;
 using System.Security.Claims;
 
@@ -30,16 +31,32 @@ namespace StreamPlatformBackend.Controllers
         }
 
         [HttpGet]
-        public async Task<IActionResult> List([FromQuery] string? status = "open", [FromQuery] int take = 50)
+        public async Task<IActionResult> List(
+            [FromQuery] string? status = "open",
+            [FromQuery] int take = 50,
+            [FromQuery] DateTime? from = null,
+            [FromQuery] DateTime? to = null,
+            [FromQuery] int? assigneeUserId = null,
+            [FromQuery] int? userId = null,
+            [FromQuery] string? user = null)
         {
-            var items = await _tickets.ListForStaffAsync(status, take);
+            if (!StaffQueueQuery.TryCreate(
+                    status, take, from, to, assigneeUserId, userId, user,
+                    TicketStatuses.IsKnown, out var query, out var parseError))
+                return BadRequest(new { message = parseError });
+
+            var (items, error) = await _tickets.ListForStaffAsync(GetCurrentUserId(), GetCurrentRole(), query);
+            if (error != null)
+                return BadRequest(new { message = error });
             return Ok(items);
         }
 
         [HttpGet("{id:long}")]
         public async Task<IActionResult> Get(long id)
         {
-            var (ticket, error) = await _tickets.GetForStaffAsync(id);
+            var (ticket, error) = await _tickets.GetForStaffAsync(GetCurrentUserId(), GetCurrentRole(), id);
+            if (error == "Нет доступа")
+                return Forbid();
             if (error != null)
                 return NotFound(new { message = error });
             return Ok(ticket);
@@ -48,6 +65,9 @@ namespace StreamPlatformBackend.Controllers
         [HttpGet("{id:long}/attachments/{attachmentId:long}")]
         public async Task<IActionResult> Download(long id, long attachmentId)
         {
+            if (!await _tickets.CanStaffAccessAsync(GetCurrentUserId(), GetCurrentRole(), id))
+                return NotFound(new { message = "Файл не найден" });
+
             var (file, error) = await _attachments.OpenForStaffAsync(id, attachmentId);
             if (file == null) return NotFound(new { message = error ?? "Файл не найден" });
             var path = _attachments.FullPath(file.StoredPath);
@@ -59,13 +79,16 @@ namespace StreamPlatformBackend.Controllers
                 entityType: "SupportTicket",
                 entityId: id.ToString(),
                 details: $"Файл #{file.Id}");
-            return PhysicalFile(path, file.ContentType, file.FileName);
+            Response.Headers.ContentDisposition = $"inline; filename=\"{file.FileName}\"";
+            return PhysicalFile(path, file.ContentType);
         }
 
         [HttpPost("{id:long}/messages")]
         public async Task<IActionResult> AddMessage(long id, [FromBody] AddSupportTicketMessageDto dto)
         {
-            var (ticket, error) = await _tickets.AddStaffMessageAsync(GetCurrentUserId(), id, dto.Message);
+            var (ticket, error) = await _tickets.AddStaffMessageAsync(GetCurrentUserId(), GetCurrentRole(), id, dto.Message);
+            if (error == "Нет доступа")
+                return Forbid();
             if (error != null)
                 return BadRequest(new { message = error });
             return Ok(ticket);
@@ -74,7 +97,9 @@ namespace StreamPlatformBackend.Controllers
         [HttpPut("{id:long}")]
         public async Task<IActionResult> Update(long id, [FromBody] UpdateSupportTicketDto dto)
         {
-            var (ticket, error) = await _tickets.UpdateStaffAsync(GetCurrentUserId(), id, dto);
+            var (ticket, error) = await _tickets.UpdateStaffAsync(GetCurrentUserId(), GetCurrentRole(), id, dto);
+            if (error == "Нет доступа")
+                return Forbid();
             if (error != null)
                 return BadRequest(new { message = error });
             return Ok(ticket);
@@ -87,7 +112,10 @@ namespace StreamPlatformBackend.Controllers
         public async Task<IActionResult> ResetStreamKey(long id)
         {
             var actorId = GetCurrentUserId();
-            var (ticket, error) = await _tickets.GetForStaffAsync(id);
+            var role = GetCurrentRole();
+            var (ticket, error) = await _tickets.GetForStaffAsync(actorId, role, id);
+            if (error == "Нет доступа")
+                return Forbid();
             if (error != null || ticket == null)
                 return NotFound(new { message = error ?? "Тикет не найден" });
 
@@ -110,10 +138,12 @@ namespace StreamPlatformBackend.Controllers
 
             await _tickets.AddStaffMessageAsync(
                 actorId,
+                role,
                 id,
-                "Ключ трансляции был сброшен. Новый ключ доступен владельцу канала в панели стрима.");
+                "Ключ трансляции был сброшен. Новый ключ доступен владельцу канала в панели стрима.",
+                requireTaken: false);
 
-            var (updated, _) = await _tickets.GetForStaffAsync(id);
+            var (updated, _) = await _tickets.GetForStaffAsync(actorId, role, id);
             return Ok(new { message = "Ключ сброшен", ticket = updated });
         }
 
@@ -124,5 +154,8 @@ namespace StreamPlatformBackend.Controllers
                 throw new UnauthorizedAccessException("Неверный токен авторизации");
             return userId;
         }
+
+        private string GetCurrentRole() =>
+            UserRole.Normalize(User.FindFirstValue(ClaimTypes.Role) ?? UserRole.User);
     }
 }

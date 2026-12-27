@@ -10,10 +10,11 @@ namespace StreamPlatformBackend.Services
     public interface IStaffUserService
     {
         Task<List<StaffUserSearchDto>> SearchAsync(string query, int take = 20);
+        Task<List<StaffColleagueDto>> ListColleaguesAsync(string actorRole, string? queue);
         Task<StaffUserDetailDto?> GetByIdAsync(int userId);
         Task<List<StaffHistorySanctionDto>?> ListSanctionHistoryAsync(int userId, int take, long? beforeId);
-        Task<List<StaffHistoryTicketDto>?> ListTicketHistoryAsync(int userId, int take, long? beforeId);
-        Task<List<StaffHistoryReportDto>?> ListReportHistoryAsync(int userId, int take, long? beforeId);
+        Task<List<StaffHistoryTicketDto>?> ListTicketHistoryAsync(int userId, int take, long? beforeId, int actorUserId, string actorRole);
+        Task<List<StaffHistoryReportDto>?> ListReportHistoryAsync(int userId, int take, long? beforeId, int actorUserId, string actorRole);
         Task<List<StaffHistoryLoginDto>?> ListLoginHistoryAsync(int userId, int take, long? beforeId);
         Task<List<StaffHistorySecurityDto>?> ListSecurityHistoryAsync(int userId, int take, long? beforeId, string? action = null);
         Task<(StaffUserDetailDto? user, string? error)> SetRoleAsync(int actorUserId, string actorRole, int targetUserId, string newRole);
@@ -147,11 +148,59 @@ namespace StreamPlatformBackend.Services
                     .ToListAsync());
         }
 
-        public Task<List<StaffHistoryTicketDto>?> ListTicketHistoryAsync(int userId, int take, long? beforeId)
+        public async Task<List<StaffColleagueDto>> ListColleaguesAsync(string actorRole, string? queue)
         {
+            var role = UserRole.Normalize(actorRole);
+            var tickets = string.Equals(queue, "tickets", StringComparison.OrdinalIgnoreCase);
+            var reports = string.Equals(queue, "reports", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(queue, "appeals", StringComparison.OrdinalIgnoreCase);
+
+            IQueryable<UserModel> users = _context.Users.AsNoTracking();
+            if (role is UserRole.Admin or UserRole.Owner)
+            {
+                if (tickets)
+                    users = users.Where(u => u.Role == UserRole.Support || u.Role == UserRole.SupportLead
+                        || u.Role == UserRole.Admin || u.Role == UserRole.Owner || u.Role == UserRole.LegacySuperAdmin);
+                else if (reports)
+                    users = users.Where(u => u.Role == UserRole.Safety || u.Role == UserRole.SafetyLead
+                        || u.Role == UserRole.Admin || u.Role == UserRole.Owner
+                        || u.Role == UserRole.LegacyModerator || u.Role == UserRole.LegacySuperAdmin);
+                else
+                    users = users.Where(u => UserRole.StaffRoles.Contains(u.Role));
+            }
+            else if (role == UserRole.SupportLead && tickets)
+            {
+                users = users.Where(u => u.Role == UserRole.Support || u.Role == UserRole.SupportLead);
+            }
+            else if (role == UserRole.SafetyLead && reports)
+            {
+                users = users.Where(u => u.Role == UserRole.Safety || u.Role == UserRole.SafetyLead
+                    || u.Role == UserRole.LegacyModerator);
+            }
+            else
+            {
+                return new List<StaffColleagueDto>();
+            }
+
+            return await users
+                .OrderBy(u => u.Nickname)
+                .Select(u => new StaffColleagueDto
+                {
+                    Id = u.Id,
+                    Nickname = u.Nickname,
+                    Role = u.Role
+                })
+                .ToListAsync();
+        }
+
+        public Task<List<StaffHistoryTicketDto>?> ListTicketHistoryAsync(
+            int userId, int take, long? beforeId, int actorUserId, string actorRole)
+        {
+            var seeOthers = StaffQueueAccess.CanSeeOthersTickets(actorRole);
             return PageAsync(userId, take, beforeId, (size, cursor) =>
                 _context.SupportTickets.AsNoTracking()
-                    .Where(t => t.UserId == userId && (cursor == null || t.Id < cursor))
+                    .Where(t => t.UserId == userId && (cursor == null || t.Id < cursor)
+                        && (seeOthers || t.AssigneeUserId == null || t.AssigneeUserId == actorUserId))
                     .OrderByDescending(t => t.Id)
                     .Take(size)
                     .Select(t => new StaffHistoryTicketDto
@@ -171,11 +220,14 @@ namespace StreamPlatformBackend.Services
                     .ToListAsync());
         }
 
-        public Task<List<StaffHistoryReportDto>?> ListReportHistoryAsync(int userId, int take, long? beforeId)
+        public Task<List<StaffHistoryReportDto>?> ListReportHistoryAsync(
+            int userId, int take, long? beforeId, int actorUserId, string actorRole)
         {
+            var seeOthers = StaffQueueAccess.CanSeeOthersSafetyCases(actorRole);
             return PageAsync(userId, take, beforeId, (size, cursor) =>
                 _context.PlatformReports.AsNoTracking()
-                    .Where(r => r.TargetUserId == userId && (cursor == null || r.Id < cursor))
+                    .Where(r => r.TargetUserId == userId && (cursor == null || r.Id < cursor)
+                        && (seeOthers || r.AssigneeUserId == null || r.AssigneeUserId == actorUserId))
                     .OrderByDescending(r => r.Id)
                     .Take(size)
                     .Select(r => new StaffHistoryReportDto

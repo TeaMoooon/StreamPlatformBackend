@@ -78,7 +78,8 @@ namespace StreamPlatformBackend.Controllers
             if (file == null) return NotFound(new { message = error ?? "Файл не найден" });
             var path = _attachments.FullPath(file.StoredPath);
             if (!System.IO.File.Exists(path)) return NotFound(new { message = "Файл не найден" });
-            return PhysicalFile(path, file.ContentType, file.FileName);
+            Response.Headers.ContentDisposition = $"inline; filename=\"{file.FileName}\"";
+            return PhysicalFile(path, file.ContentType);
         }
 
         private int GetCurrentUserId()

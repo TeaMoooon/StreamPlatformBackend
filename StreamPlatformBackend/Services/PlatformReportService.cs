@@ -13,9 +13,9 @@ namespace StreamPlatformBackend.Services
     public interface IPlatformReportService
     {
         Task<(PlatformReportDto? report, string? error)> CreateAsync(int reporterUserId, CreatePlatformReportDto dto);
-        Task<List<PlatformReportDto>> ListAsync(string? status = null, int take = 50);
-        Task<PlatformReportDto?> GetByIdAsync(long id);
-        Task<(PlatformReportDto? report, string? error)> UpdateAsync(int actorUserId, long id, UpdatePlatformReportDto dto);
+        Task<(List<PlatformReportDto>? reports, string? error)> ListAsync(int actorUserId, string actorRole, StaffQueueQuery query);
+        Task<(PlatformReportDto? report, string? error)> GetByIdAsync(int actorUserId, string actorRole, long id);
+        Task<(PlatformReportDto? report, string? error)> UpdateAsync(int actorUserId, string actorRole, long id, UpdatePlatformReportDto dto);
     }
 
     public class PlatformReportService : IPlatformReportService
@@ -228,24 +228,54 @@ namespace StreamPlatformBackend.Services
             }
         }
 
-        public async Task<List<PlatformReportDto>> ListAsync(string? status = null, int take = 50)
+        public async Task<(List<PlatformReportDto>? reports, string? error)> ListAsync(
+            int actorUserId,
+            string actorRole,
+            StaffQueueQuery filter)
         {
-            take = Math.Clamp(take, 1, 200);
-            var query = _context.PlatformReports.AsNoTracking().AsQueryable();
+            if (!SupportTicketService.CanUseLeadFilters(actorRole, filter, ticketsQueue: false, out var filterError))
+                return (null, filterError);
 
-            if (!string.IsNullOrWhiteSpace(status))
+            var query = _context.PlatformReports.AsNoTracking().AsQueryable();
+            if (!StaffQueueAccess.CanSeeOthersSafetyCases(actorRole))
+                query = query.Where(r => r.AssigneeUserId == null || r.AssigneeUserId == actorUserId);
+
+            if (filter.Status != "all")
             {
-                var normalized = status.Trim().ToLowerInvariant();
-                if (normalized == ReportStatuses.Open)
+                if (filter.Status == ReportStatuses.Open)
                     query = query.Where(r => ReportStatuses.OpenStatuses.Contains(r.Status));
-                else if (ReportStatuses.IsKnown(normalized))
-                    query = query.Where(r => r.Status == normalized);
+                else
+                    query = query.Where(r => r.Status == filter.Status);
+            }
+
+            if (filter.FromUtc.HasValue)
+                query = query.Where(r => r.CreatedAt >= filter.FromUtc.Value);
+            if (filter.ToUtc.HasValue)
+                query = query.Where(r => r.CreatedAt <= filter.ToUtc.Value);
+            if (filter.AssigneeUserId.HasValue)
+                query = query.Where(r => r.AssigneeUserId == filter.AssigneeUserId.Value);
+            if (filter.UserId.HasValue)
+            {
+                var uid = filter.UserId.Value;
+                query = query.Where(r => r.TargetUserId == uid || r.ReporterUserId == uid);
+            }
+            else if (!string.IsNullOrWhiteSpace(filter.User))
+            {
+                if (int.TryParse(filter.User, out var id) && id > 0)
+                    query = query.Where(r => r.TargetUserId == id || r.ReporterUserId == id);
+                else
+                {
+                    var nick = filter.User.ToLower();
+                    query = query.Where(r =>
+                        (r.TargetUser != null && r.TargetUser.Nickname.ToLower().Contains(nick))
+                        || (r.Reporter != null && r.Reporter.Nickname.ToLower().Contains(nick)));
+                }
             }
 
             var items = await query
                 .OrderByDescending(r => r.UpdatedAt)
                 .ThenByDescending(r => r.CreatedAt)
-                .Take(take)
+                .Take(filter.Take)
                 .Include(r => r.Reporter)
                 .Include(r => r.TargetUser)
                 .Include(r => r.Streamer)
@@ -255,22 +285,48 @@ namespace StreamPlatformBackend.Services
                     .ThenInclude(x => x.Reporter)
                 .ToListAsync();
 
-            return items.Select(Map).ToList();
+            return (items.Select(Map).ToList(), null);
         }
 
-        public async Task<PlatformReportDto?> GetByIdAsync(long id) => await MapAsync(id);
+        public async Task<(PlatformReportDto? report, string? error)> GetByIdAsync(int actorUserId, string actorRole, long id)
+        {
+            var report = await MapAsync(id);
+            if (report == null)
+                return (null, "Жалоба не найдена");
+            if (!StaffQueueAccess.CanViewSafetyCase(actorRole, actorUserId, report.AssigneeUserId))
+                return (null, "Нет доступа");
+            return (report, null);
+        }
 
         public async Task<(PlatformReportDto? report, string? error)> UpdateAsync(
             int actorUserId,
+            string actorRole,
             long id,
             UpdatePlatformReportDto dto)
         {
             var report = await _context.PlatformReports.FirstOrDefaultAsync(r => r.Id == id);
             if (report == null)
                 return (null, "Жалоба не найдена");
+            if (!StaffQueueAccess.CanViewSafetyCase(actorRole, actorUserId, report.AssigneeUserId))
+                return (null, "Нет доступа");
 
-            if (dto.AssignToMe)
+            var taking = dto.AssignToMe || string.Equals(dto.Status, ReportStatuses.InProgress, StringComparison.OrdinalIgnoreCase);
+            if (taking)
+            {
+                if (!StaffQueueAccess.IsFree(report.AssigneeUserId)
+                    && report.AssigneeUserId != actorUserId
+                    && !StaffQueueAccess.CanSeeOthersSafetyCases(actorRole))
+                    return (null, "Жалоба уже в работе у другого сотрудника");
                 report.AssigneeUserId = actorUserId;
+                if (report.Status == ReportStatuses.New)
+                    report.Status = ReportStatuses.InProgress;
+            }
+            else if (!taking
+                     && (dto.Sanction != null || dto.ResolutionNote != null || !string.IsNullOrWhiteSpace(dto.Status))
+                     && !StaffQueueAccess.CanWorkSafetyCase(actorRole, actorUserId, report.AssigneeUserId))
+            {
+                return (null, "Сначала возьмите жалобу в работу");
+            }
 
             if (!string.IsNullOrWhiteSpace(dto.Status))
             {

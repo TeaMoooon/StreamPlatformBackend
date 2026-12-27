@@ -1,5 +1,12 @@
 namespace StreamPlatformBackend.DTO.StaffDTO
 {
+    public class StaffColleagueDto
+    {
+        public int Id { get; set; }
+        public string Nickname { get; set; } = string.Empty;
+        public string Role { get; set; } = string.Empty;
+    }
+
     public class StaffUserSearchDto
     {
         public int Id { get; set; }

@@ -14,8 +14,8 @@ namespace StreamPlatformBackend.Services
     {
         Task<(PlatformAppealDto? appeal, string? error)> CreateAsync(int userId, CreatePlatformAppealDto dto);
         Task<List<PlatformAppealDto>> GetMineAsync(int userId);
-        Task<List<PlatformAppealDto>> GetStaffAsync(string? status, int take = 50);
-        Task<(PlatformAppealDto? appeal, string? error)> ReviewAsync(int staffUserId, long appealId, UpdatePlatformAppealDto dto);
+        Task<(List<PlatformAppealDto>? appeals, string? error)> GetStaffAsync(int actorUserId, string actorRole, StaffQueueQuery query);
+        Task<(PlatformAppealDto? appeal, string? error)> ReviewAsync(int staffUserId, string actorRole, long appealId, UpdatePlatformAppealDto dto);
     }
 
     public class PlatformAppealService : IPlatformAppealService
@@ -110,34 +110,59 @@ namespace StreamPlatformBackend.Services
             return items.Select(Map).ToList();
         }
 
-        public async Task<List<PlatformAppealDto>> GetStaffAsync(string? status, int take = 50)
+        public async Task<(List<PlatformAppealDto>? appeals, string? error)> GetStaffAsync(
+            int actorUserId,
+            string actorRole,
+            StaffQueueQuery filter)
         {
-            take = Math.Clamp(take, 1, 200);
-            var query = _context.PlatformAppeals.AsNoTracking().AsQueryable();
+            if (!SupportTicketService.CanUseLeadFilters(actorRole, filter, ticketsQueue: false, out var filterError))
+                return (null, filterError);
 
-            if (!string.IsNullOrWhiteSpace(status))
+            var query = _context.PlatformAppeals.AsNoTracking().AsQueryable();
+            if (!StaffQueueAccess.CanSeeOthersSafetyCases(actorRole))
+                query = query.Where(a => a.ReviewedByUserId == null || a.ReviewedByUserId == actorUserId);
+
+            if (filter.Status != "all")
             {
-                var s = status.Trim().ToLowerInvariant();
-                // Staff "Открытые" = open + in_review (queue), not only status==open.
-                if (s == AppealStatuses.Open)
+                if (filter.Status == AppealStatuses.Open)
                     query = query.Where(a => AppealStatuses.OpenLike.Contains(a.Status));
-                else if (AppealStatuses.IsKnown(s))
-                    query = query.Where(a => a.Status == s);
+                else
+                    query = query.Where(a => a.Status == filter.Status);
+            }
+
+            if (filter.FromUtc.HasValue)
+                query = query.Where(a => a.CreatedAt >= filter.FromUtc.Value);
+            if (filter.ToUtc.HasValue)
+                query = query.Where(a => a.CreatedAt <= filter.ToUtc.Value);
+            if (filter.AssigneeUserId.HasValue)
+                query = query.Where(a => a.ReviewedByUserId == filter.AssigneeUserId.Value);
+            if (filter.UserId.HasValue)
+                query = query.Where(a => a.UserId == filter.UserId.Value);
+            else if (!string.IsNullOrWhiteSpace(filter.User))
+            {
+                if (int.TryParse(filter.User, out var id) && id > 0)
+                    query = query.Where(a => a.UserId == id);
+                else
+                {
+                    var nick = filter.User.ToLower();
+                    query = query.Where(a => a.User != null && a.User.Nickname.ToLower().Contains(nick));
+                }
             }
 
             var items = await query
                 .OrderByDescending(a => a.CreatedAt)
-                .Take(take)
+                .Take(filter.Take)
                 .Include(a => a.Sanction)
                 .Include(a => a.User)
                 .Include(a => a.ReviewedByUser)
                 .ToListAsync();
 
-            return items.Select(Map).ToList();
+            return (items.Select(Map).ToList(), null);
         }
 
         public async Task<(PlatformAppealDto? appeal, string? error)> ReviewAsync(
             int staffUserId,
+            string actorRole,
             long appealId,
             UpdatePlatformAppealDto dto)
         {
@@ -146,11 +171,29 @@ namespace StreamPlatformBackend.Services
                 .FirstOrDefaultAsync(a => a.Id == appealId);
             if (appeal == null)
                 return (null, "Апелляция не найдена");
+            if (!StaffQueueAccess.CanViewSafetyCase(actorRole, staffUserId, appeal.ReviewedByUserId))
+                return (null, "Нет доступа");
 
             if (!AppealStatuses.OpenLike.Contains(appeal.Status) &&
                 string.IsNullOrWhiteSpace(dto.Status))
             {
                 return (null, "Апелляция уже закрыта");
+            }
+
+            var taking = string.Equals(dto.Status, AppealStatuses.InReview, StringComparison.OrdinalIgnoreCase);
+            if (taking)
+            {
+                if (!StaffQueueAccess.IsFree(appeal.ReviewedByUserId)
+                    && appeal.ReviewedByUserId != staffUserId
+                    && !StaffQueueAccess.CanSeeOthersSafetyCases(actorRole))
+                    return (null, "Апелляция уже в работе у другого сотрудника");
+                appeal.ReviewedByUserId = staffUserId;
+                appeal.Status = AppealStatuses.InReview;
+            }
+            else if ((!string.IsNullOrWhiteSpace(dto.Status) || !string.IsNullOrWhiteSpace(dto.StaffNote))
+                     && !StaffQueueAccess.CanWorkSafetyCase(actorRole, staffUserId, appeal.ReviewedByUserId))
+            {
+                return (null, "Сначала возьмите апелляцию в работу");
             }
 
             if (!string.IsNullOrWhiteSpace(dto.StaffNote))
@@ -194,7 +237,7 @@ namespace StreamPlatformBackend.Services
                             : "Апелляция отклонена",
                         appeal.StaffNote);
                 }
-                else
+                else if (!taking)
                 {
                     appeal.Status = status;
                     appeal.ReviewedByUserId ??= staffUserId;
