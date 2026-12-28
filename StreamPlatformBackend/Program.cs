@@ -11,6 +11,7 @@ using StreamPlatformBackend.Hubs;
 using StreamPlatformBackend.Models.Enums;
 using StreamPlatformBackend.Services;
 using StreamPlatformBackend.Services.NotificationService;
+using StreamPlatformBackend.Services.Seo;
 using System.Net;
 using System.Security.Claims;
 using System.Text;
@@ -123,6 +124,9 @@ builder.Services.AddScoped<IPlatformReportService, PlatformReportService>();
 builder.Services.AddScoped<ISupportTicketService, SupportTicketService>();
 builder.Services.AddScoped<ITicketAttachmentService, TicketAttachmentService>();
 builder.Services.AddScoped<IPlatformAppealService, PlatformAppealService>();
+builder.Services.Configure<SeoOptions>(builder.Configuration.GetSection(SeoOptions.SectionName));
+builder.Services.AddMemoryCache();
+builder.Services.AddScoped<ISeoDocumentService, SeoDocumentService>();
 builder.Services.AddHostedService<CategoryBannerSeedHostedService>();
 builder.Services.AddHostedService<SanctionExpireHostedService>();
 
@@ -180,6 +184,16 @@ builder.Services.AddRateLimiter(options =>
 
     // public search / autocomplete (when endpoints exist)
     options.AddPolicy("search", httpContext =>
+        RateLimitPartition.GetFixedWindowLimiter(
+            partitionKey: ClientIp(httpContext),
+            factory: _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 60,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
+
+    options.AddPolicy("seo", httpContext =>
         RateLimitPartition.GetFixedWindowLimiter(
             partitionKey: ClientIp(httpContext),
             factory: _ => new FixedWindowRateLimiterOptions
@@ -422,6 +436,25 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<StreamHub>("/hubs/streamHub");
 app.MapHub<NotificationHub>("/hubs/notificationHub");
+
+app.MapFallback(async (HttpContext context, ISeoDocumentService seo) =>
+{
+    if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
+    {
+        context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;
+        return;
+    }
+
+    var origin = seo.ResolveOrigin(context.Request);
+    var (status, html) = await seo.RenderAsync(context.Request.Path, origin, context.RequestAborted);
+    context.Response.StatusCode = status;
+    context.Response.ContentType = "text/html; charset=utf-8";
+    context.Response.Headers.CacheControl = "no-cache";
+    if (HttpMethods.IsHead(context.Request.Method))
+        return;
+
+    await context.Response.WriteAsync(html);
+}).RequireRateLimiting("seo");
 
 app.Run();
 

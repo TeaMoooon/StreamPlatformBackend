@@ -79,6 +79,7 @@ On this LAN VM:
 ```bash
 sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-security-headers.sh
 sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-staff-frontend.sh
+sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-seo-html.sh
 ```
 
 ## Логи nginx
