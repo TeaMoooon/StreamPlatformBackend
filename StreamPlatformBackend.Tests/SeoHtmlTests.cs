@@ -38,6 +38,30 @@ namespace StreamPlatformBackend.Tests
             Assert.DoesNotContain("<div id=\"root\"></div>", html);
         }
 
+        [Fact]
+        public void Render_ScopesFallbackStylesInsideRoot()
+        {
+            var page = new SeoPageModel
+            {
+                Title = "teamoon — Strimeno",
+                BodyHtml = "<main><h1>teamoon</h1></main>"
+            };
+
+            var html = SeoHtml.Render(SeoHtml.FallbackTemplate, page, "https://192.168.1.167");
+
+            var rootStart = html.IndexOf("<div id=\"root\">", StringComparison.Ordinal);
+            Assert.True(rootStart > 0);
+            Assert.DoesNotContain("<style", html[..rootStart]);
+            Assert.Contains("<div id=\"root\"><div class=\"seo-fallback\"><style>", html);
+            Assert.Contains("<main><h1>teamoon</h1></main></div></div>", html);
+
+            var styleStart = html.IndexOf("<style>", rootStart, StringComparison.Ordinal) + "<style>".Length;
+            var style = html[styleStart..html.IndexOf("</style>", styleStart, StringComparison.Ordinal)];
+            var rules = style.Split('}', StringSplitOptions.RemoveEmptyEntries);
+            Assert.NotEmpty(rules);
+            Assert.All(rules, rule => Assert.StartsWith(".seo-fallback", rule));
+        }
+
         [Theory]
         [InlineData("/", SeoPageKind.Home)]
         [InlineData("/support", SeoPageKind.Support)]

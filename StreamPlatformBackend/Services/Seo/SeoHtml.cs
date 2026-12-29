@@ -27,6 +27,13 @@ namespace StreamPlatformBackend.Services.Seo
         private static readonly Regex RootDiv = new("<div\\s+id=[\"']root[\"']\\s*>\\s*</div>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex TitleBrand = new("^(.*?)\\s+[—-]\\s+", RegexOptions.Compiled);
 
+        // Lives inside #root so React removes it on mount; every rule is scoped to .seo-fallback.
+        private const string FallbackStyle =
+            "<style>.seo-fallback{min-height:100vh;background:#0e0e10;color:#efeff1;font-family:Inter,system-ui,sans-serif}" +
+            ".seo-fallback main{max-width:720px;margin:0 auto;padding:24px 16px;line-height:1.5}" +
+            ".seo-fallback a{color:#bf94ff}" +
+            ".seo-fallback img{max-width:96px;border-radius:12px}</style>";
+
         public const string FallbackTemplate =
             "<!doctype html><html lang=\"ru\"><head><meta charset=\"utf-8\"/>" +
             "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"/>" +
@@ -97,13 +104,12 @@ namespace StreamPlatformBackend.Services.Seo
             extra.Append($"<meta name=\"twitter:title\" content=\"{title}\"/>");
             extra.Append($"<meta name=\"twitter:description\" content=\"{description}\"/>");
             extra.Append($"<meta name=\"twitter:image\" content=\"{image}\"/>");
-            extra.Append("<style>html,body{background:#0e0e10;color:#efeff1;font-family:Inter,system-ui,sans-serif;margin:0}#root main{max-width:720px;margin:0 auto;padding:24px 16px;line-height:1.5}#root a{color:#bf94ff}#root img{max-width:96px;border-radius:12px}</style>");
             if (!string.IsNullOrWhiteSpace(page.JsonLd))
                 extra.Append("<script type=\"application/ld+json\">").Append(page.JsonLd).Append("</script>");
 
             html = html.Replace("</head>", extra + "</head>", StringComparison.OrdinalIgnoreCase);
 
-            var root = $"<div id=\"root\">{page.BodyHtml}</div>";
+            var root = $"<div id=\"root\"><div class=\"seo-fallback\">{FallbackStyle}{page.BodyHtml}</div></div>";
             if (RootDiv.IsMatch(html))
                 html = RootDiv.Replace(html, root, 1);
             else
