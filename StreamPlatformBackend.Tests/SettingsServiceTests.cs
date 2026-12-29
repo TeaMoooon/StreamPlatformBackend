@@ -291,6 +291,29 @@ namespace StreamPlatformBackend.Tests
         }
 
         [Fact]
+        public async Task UpdateUserProfileAsync_ShouldTrimAndValidateNickname()
+        {
+            var mediaPath = Path.Combine(Path.GetTempPath(), $"media_{Guid.NewGuid():N}");
+            await using var db = new AppDbContext(CreateDbOptions());
+            db.Users.Add(new UserModel
+            {
+                Id = 21,
+                Email = "nick@example.com",
+                Nickname = "oldnick",
+                Role = UserRole.User,
+                PasswordHash = "hash"
+            });
+            await db.SaveChangesAsync();
+            var (service, _) = CreateService(db, mediaPath);
+
+            await Assert.ThrowsAsync<ArgumentException>(() =>
+                service.UpdateUserProfileAsync(21, new UserUpdateDataDto { Nickname = "ivan.png" }));
+
+            await service.UpdateUserProfileAsync(21, new UserUpdateDataDto { Nickname = "  Dr.Dre " });
+            Assert.Equal("dr.dre", (await db.Users.SingleAsync(u => u.Id == 21)).Nickname);
+        }
+
+        [Fact]
         public async Task UpdateUserProfileAsync_ShouldRevokeOtherSessions_WhenPasswordChanged()
         {
             var mediaPath = Path.Combine(Path.GetTempPath(), $"media_{Guid.NewGuid():N}");

@@ -28,14 +28,15 @@ if [[ ! -f "$BACKUP" ]]; then
   echo "Backup: $BACKUP"
 fi
 
-install -m 644 "$SNIPPET_SRC" "$SNIPPET_DST"
-
 python3 - "$LIVE_NGINX" << 'PY'
 from pathlib import Path
 import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
+if "        location / {\n            proxy_pass http://127.0.0.1:5156;\n" in text:
+    print("Live nginx already sends pages straight to the API renderer")
+    raise SystemExit(0)
 if "location @spa_html" in text and "location = / {" in text and "proxy_pass http://127.0.0.1:5156/;" in text:
     print("Live nginx already proxies SPA HTML to the API renderer")
     raise SystemExit(0)
@@ -91,6 +92,8 @@ if text.count(old) != 1:
 path.write_text(text.replace(old, new, 1))
 print("Patched live nginx.conf")
 PY
+
+install -m 644 "$SNIPPET_SRC" "$SNIPPET_DST"
 
 nginx -t
 systemctl reload nginx

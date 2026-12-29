@@ -383,6 +383,24 @@ using (var scope = app.Services.CreateScope())
         context.Database.Migrate();
         Console.WriteLine("Database migrated successfully");
 
+        var nicknameLogger = services.GetRequiredService<ILogger<Program>>();
+        try
+        {
+            var nicknames = await NicknameCleanup.TrimStoredAsync(context);
+            var catalog = services.GetRequiredService<ICatalogCache>();
+            foreach (var (userId, oldName, newName) in nicknames.Fixed)
+            {
+                nicknameLogger.LogInformation("Trimmed nickname of user {UserId} to {Nickname}", userId, newName);
+                await catalog.InvalidateChannelAsync(userId, oldName, newName);
+            }
+            foreach (var (userId, nickname) in nicknames.Conflicts)
+                nicknameLogger.LogWarning("Nickname of user {UserId} \"{Nickname}\" was not trimmed: the trimmed name is taken", userId, nickname);
+        }
+        catch (Exception ex)
+        {
+            nicknameLogger.LogError(ex, "Nickname cleanup failed");
+        }
+
         var banService = services.GetRequiredService<IStreamChatBanService>();
         await banService.SyncAllToRedisAsync();
         Console.WriteLine("Chat bans synced to Redis");
@@ -437,8 +455,15 @@ app.MapControllers();
 app.MapHub<StreamHub>("/hubs/streamHub");
 app.MapHub<NotificationHub>("/hubs/notificationHub");
 
-app.MapFallback(async (HttpContext context, ISeoDocumentService seo) =>
+// The default fallback skips paths with a dot, which would hide channels such as /dr.dre.
+app.MapFallback("{*path}", async (HttpContext context, ISeoDocumentService seo) =>
 {
+    if (SeoPath.IsNonPage(context.Request.Path))
+    {
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
+        return;
+    }
+
     if (!HttpMethods.IsGet(context.Request.Method) && !HttpMethods.IsHead(context.Request.Method))
     {
         context.Response.StatusCode = StatusCodes.Status405MethodNotAllowed;

@@ -197,16 +197,13 @@ namespace StreamPlatformBackend.Services
 
         private async Task<bool> UpdateNicknameAsync(UserModel user, string? nickname)
         {
-            if (string.IsNullOrEmpty(nickname) || user.Nickname == nickname.ToLower())
+            if (string.IsNullOrEmpty(nickname) || user.Nickname == NicknameRules.Normalize(nickname))
                 return false;
 
-            if (nickname.Length is < 3 or > 50)
-                throw new ArgumentException("Никнейм должен быть от 3 до 50 символов");
+            var normalized = NicknameRules.RequireValid(nickname);
 
-            if (await NicknameExistsAsync(nickname))
-                throw new ArgumentException("Никнейм уже используется");
-
-            var normalized = nickname.ToLower();
+            if (await NicknameExistsAsync(normalized))
+                throw new ArgumentException(NicknameRules.TakenMessage);
             var now = DateTime.UtcNow;
 
             var activeHistory = await _context.UserNicknameHistories

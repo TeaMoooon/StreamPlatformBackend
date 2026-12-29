@@ -42,6 +42,7 @@ namespace StreamPlatformBackend.Tests
         [InlineData("/", SeoPageKind.Home)]
         [InlineData("/support", SeoPageKind.Support)]
         [InlineData("/teamoon", SeoPageKind.Channel)]
+        [InlineData("/dr.dre", SeoPageKind.Channel)]
         [InlineData("/dashboard", SeoPageKind.Private)]
         [InlineData("/teamoon/manage", SeoPageKind.Private)]
         [InlineData("/no/such", SeoPageKind.NotFound)]

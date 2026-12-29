@@ -9,7 +9,6 @@ namespace StreamPlatformBackend.DTO.UserDTO
         public string Email { get; set; } = string.Empty;
 
         [Required]
-        [StringLength(50, MinimumLength = 5)]
         public string Nickname { get; set; } = string.Empty;
 
         [Required]

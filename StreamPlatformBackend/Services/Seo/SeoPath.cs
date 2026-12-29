@@ -19,6 +19,20 @@ namespace StreamPlatformBackend.Services.Seo
             "swagger", "dashboard", "settings", "support"
         };
 
+        private static readonly HashSet<string> NonPage = new(StringComparer.OrdinalIgnoreCase)
+        {
+            "api", "hubs", "media", "hls", "static", "staff-assets", "swagger"
+        };
+
+        /// <summary>Paths that must keep a plain 404 instead of an HTML page.</summary>
+        public static bool IsNonPage(PathString path)
+        {
+            var segments = (path.Value ?? "/").Split('/', StringSplitOptions.RemoveEmptyEntries);
+            if (segments.Length == 0)
+                return false;
+            return NonPage.Contains(segments[0]) || NicknameRules.HasFileExtension(segments[^1]);
+        }
+
         public static SeoRoute Classify(PathString path)
         {
             var value = (path.Value ?? "/").Trim();

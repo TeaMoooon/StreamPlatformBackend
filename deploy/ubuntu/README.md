@@ -80,7 +80,10 @@ On this LAN VM:
 sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-security-headers.sh
 sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-staff-frontend.sh
 sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-seo-html.sh
+sudo bash /var/www/StreamPlatformBackend/deploy/ubuntu/apply-channel-routes.sh
 ```
+
+`frontend-cache.conf` отдаёт с диска только перечисленные папки и корневые файлы сборки. Новый корневой файл или папку в `SystemStream/public` нужно добавить в этот сниппет. Список расширений файлов совпадает с `NicknameRules.FileExtensions` и `SystemStream/src/validation/nicknameRules.ts`.
 
 ## Логи nginx
 

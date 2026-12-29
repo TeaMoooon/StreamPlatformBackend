@@ -32,7 +32,7 @@ namespace StreamPlatformBackend.Services
                 return "Пароль должен содержать хотя бы одну цифру";
 
             if (CommonPasswords.Contains(password.Trim()))
-                return "Этот пароль слишком простой";
+                return "Этот пароль слишком распространённый и легкий";
 
             return null;
         }

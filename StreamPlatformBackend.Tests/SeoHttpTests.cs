@@ -37,6 +37,39 @@ namespace StreamPlatformBackend.Tests
         }
 
         [Fact]
+        public async Task Home_ReturnsHtml()
+        {
+            using var client = _factory.CreateClient();
+            using var response = await client.GetAsync("/");
+            Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+            Assert.Equal("text/html", response.Content.Headers.ContentType?.MediaType);
+        }
+
+        [Fact]
+        public async Task DottedChannel_ReachesRenderer()
+        {
+            using var client = _factory.CreateClient();
+            using var response = await client.GetAsync("/no.such-channel-xyz");
+            var html = await response.Content.ReadAsStringAsync();
+
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Contains("Такого канала нет", html);
+        }
+
+        [Theory]
+        [InlineData("/api/no-such-route")]
+        [InlineData("/api/no-such-route.json")]
+        [InlineData("/no-such-file.txt")]
+        public async Task NonPagePaths_ReturnPlainNotFound(string path)
+        {
+            using var client = _factory.CreateClient();
+            using var response = await client.GetAsync(path);
+
+            Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+            Assert.Empty(await response.Content.ReadAsStringAsync());
+        }
+
+        [Fact]
         public async Task Sitemap_ListsHomeSupportAndChannels()
         {
             using var client = _factory.CreateClient();

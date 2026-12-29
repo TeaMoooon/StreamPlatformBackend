@@ -82,6 +82,7 @@ namespace StreamPlatformBackend.Services
         // =========================
         public async Task<UserModel> CreateUserAsync(UserCreateDto userCreateDto)
         {
+            var nickname = NicknameRules.RequireValid(userCreateDto.Nickname);
             using var transaction = await _context.Database.BeginTransactionAsync();
 
             try
@@ -89,8 +90,8 @@ namespace StreamPlatformBackend.Services
                 if (await EmailExistsAsync(userCreateDto.Email))
                     throw new ArgumentException("Email уже используется");
 
-                if (await NicknameExistsAsync(userCreateDto.Nickname))
-                    throw new ArgumentException("Никнейм уже используется");
+                if (await NicknameExistsAsync(nickname))
+                    throw new ArgumentException(NicknameRules.TakenMessage);
 
                 var passwordError = PasswordRules.ValidateNewPassword(userCreateDto.Password);
                 if (passwordError != null)
@@ -101,7 +102,7 @@ namespace StreamPlatformBackend.Services
                 var user = new UserModel
                 {
                     Email = userCreateDto.Email.ToLower(),
-                    Nickname = userCreateDto.Nickname.ToLower(),
+                    Nickname = nickname,
                     PasswordHash = passwordHash,
                     ProfileImage = "/img/avatars/default.png",
                     StreamServerUrl = "rtmp://your-server.com/live"
@@ -467,7 +468,8 @@ namespace StreamPlatformBackend.Services
 
         public async Task<bool> NicknameExistsAsync(string nickname)
         {
-            return await _context.Users.AsNoTracking().AnyAsync(u => u.Nickname == nickname.ToLower());
+            var normalized = NicknameRules.Normalize(nickname);
+            return await _context.Users.AsNoTracking().AnyAsync(u => u.Nickname == normalized);
         }
 
         public async Task<UserModel?> GetUserByEmailAsync(string email)
